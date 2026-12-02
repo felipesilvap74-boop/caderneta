@@ -27,6 +27,8 @@
   --r-card:26px; --r-inner:16px;
   color-scheme:light;
 }
+/* Android: a barra de abas fica acima da barra de navegação do sistema (3 botões ou gestos), sem encostar nela */
+:root.android{--tab-gap:calc(var(--safe-b) + 8px)}
 /* tema: automático segue o iPhone; data-theme="light"/"dark" força claro ou escuro */
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#070C0A; --ink:#ECF3EF; --muted:#93A39C; --line:rgba(255,255,255,.08);

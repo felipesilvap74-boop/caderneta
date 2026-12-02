@@ -26,6 +26,7 @@ const isNative = Capacitor.isNativePlatform();
 const plataforma = Capacitor.getPlatform(); // 'ios' | 'android' | 'web'
 const isAndroid = plataforma === 'android';
 const pareceIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isAndroid) document.documentElement.classList.add('android'); // ajustes de layout só do Android (ver style.css)
 const APARELHO = plataforma === 'ios' || (plataforma === 'web' && pareceIOS) ? 'iPhone' : 'celular';
 // onde liberar as notificações em cada sistema
 const ONDE_NOTIF = isAndroid ? 'Configurações do celular → Apps → Caderneta → Notificações' : 'Ajustes do iPhone → Caderneta → Notificações';
