@@ -18,7 +18,7 @@ const NAO_GASTO = [
 // categoria sugerida para o gasto (só usa categorias que existem no seu app)
 const CATS_GASTO = [
   ['Assinaturas', /netflix|spotify|disney|\bhbo\b|\bmax\b|prime video|amazon prime|youtube|apple\.?com|icloud|google one|deezer|globoplay|paramount|crunchyroll|chatgpt|openai/],
-  ['Alimentação', /ifood|99 ?food|rappi|restaurante|lanchonete|padaria|panificadora|supermerc|mercado(?! ?livre| ?pago)|atacad|assai|carrefour|pao de acucar|hortifruti|acougue|burger|mc ?donald|\bbk\b|pizza|cafeteria|starbucks|lanche|sushi|food/],
+  ['Alimentação', /ifood|99 ?food|rappi|restaurante|lanchonete|padaria|panificadora|supermerc|mercado(?! ?livre| ?pago)|atacad|assai|carrefour|pao de acucar|hortifruti|acougue|burger|mc ?donald|\bbk\b|pizza|cafeteria|starbucks|lanche|sushi|food|doce|confeit|sorvet|\bacai\b|chocolate|cacau show|kopenhagen|emporio|quitanda|hortifruti|adega|bebidas|pastel|esfiha|churrasc|subway|outback/],
   ['Transporte', /\buber\b|99 ?(pop|app|taxi)|cabify|posto|combust|shell|ipiranga|petrobras|estacionamento|sem parar|conectcar|veloe|pedagio|metro|onibus|bilhete unico|\bcptm\b|recarga top/],
   ['Contas', /sabesp|copasa|sanepar|cedae|embasa|enel|eletropaulo|cemig|copel|\blight\b|celpe|coelba|cpfl|energisa|equatorial|neoenergia|comgas|naturgy|\bnet\b|claro|vivo|\btim\b|\boi\b|internet|telefon|\bagua\b|\bluz\b|energia/],
   ['Moradia', /aluguel|condominio|iptu|imobiliar/],
@@ -44,10 +44,22 @@ const mesmoValor = (a, b) => Math.abs(a - b) < 0.011;
  */
 export function conciliar({ entradas, saidas, contas, lancamentos, categorias }) {
   const usadosL = new Set(), usadasC = new Set();
+  // já digitado por você: mesmo tipo, até 3 dias de diferença e
+  //  - mesmo valor, ou
+  //  - valor quase igual (centavos, até 2%) com nome parecido (ex.: "Salário" R$ 1.327,00 x "PAGTO SALÁRIOS" R$ 1.327,11)
   const jaLancado = (x, tipo) => {
-    const l = lancamentos.find(t => !usadosL.has(t.id) && t.tipo === tipo && mesmoValor(t.valor, x.valor) && diasEntre(t.data, x.data) <= 3);
-    if (l) usadosL.add(l.id);
-    return l;
+    const dx = norm(x.descricao), tx = tokens(x.descricao);
+    let melhor = null, nota = 0;
+    for (const t of lancamentos) {
+      if (usadosL.has(t.id) || t.tipo !== tipo || diasEntre(t.data, x.data) > 3) continue;
+      const nomeBate = tokens(t.descricao).some(k => tx.includes(k) || dx.includes(k));
+      const igual = mesmoValor(t.valor, x.valor);
+      const perto = Math.abs(t.valor - x.valor) <= Math.max(1, x.valor * 0.02);
+      const n = igual && nomeBate ? 4 : igual ? 3 : perto && nomeBate ? 2 : 0;
+      if (n > nota) { nota = n; melhor = t; }
+    }
+    if (melhor) usadosL.add(melhor.id);
+    return melhor;
   };
   const outE = entradas.map(x => {
     const dup = jaLancado(x, 'receita');

@@ -1367,6 +1367,13 @@ if (!isNative) {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
+// número da versão em Ajustes (para saber qual está instalada)
+(async () => {
+  let txt = 'Caderneta · versão pelo link';
+  if (isNative) { try { const i = await App.getInfo(); txt = `Caderneta · versão ${i.version}`; } catch { txt = 'Caderneta'; } }
+  $('aboutTxt').textContent = txt;
+})();
+
 (async function start() {
   render();
   await load();
