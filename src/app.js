@@ -197,10 +197,10 @@ function isLate(f, pagos) {
 function fixRow(f, pagos) {
   const on = !!pagos[f.id];
   const tag = on ? ' <span class="chip">pago</span>' : isLate(f, pagos) ? ' <span class="chip late">atrasado</span>' : '';
-  return `<div class="row">
+  return `<div class="row tappable" data-act="editFix" data-id="${esc(f.id)}">
     <button class="check ${on ? 'on' : ''}" data-act="togglePago" data-id="${esc(f.id)}" aria-pressed="${on}" aria-label="Marcar ${esc(f.nome)} como pago">${on ? '✓' : ''}</button>
     <button class="name" data-act="editFix" data-id="${esc(f.id)}"><b>${esc(f.nome)}</b><small>${f.dia ? `dia ${esc(f.dia)} · ` : ''}${esc(f.categoria)}</small>${tag}</button>
-    <div class="amount num">${esc(money(f.valor))}</div></div>`;
+    <div class="amount num">${esc(money(f.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
 }
 function renderUpcoming(c) {
   const pend = c.fixos.filter(f => !c.pagos[f.id]).slice(0, 4);
@@ -223,9 +223,9 @@ function renderTx() {
   $('txList').innerHTML = list.map(t => {
     const d = t.data.split('-').reverse().slice(0, 2).join('/');
     const neg = t.tipo === 'despesa';
-    return `<div class="row"><span class="dot" style="background:${neg ? catColor(t.categoria) : 'var(--ok)'};width:12px;height:12px;margin:0"></span>
+    return `<div class="row tappable" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${neg ? catColor(t.categoria) : 'var(--ok)'};width:12px;height:12px;margin:0"></span>
       <button class="name" data-act="editTx" data-id="${esc(t.id)}"><b>${esc(t.descricao)}</b><small><span class="num">${esc(d)}</span> · ${esc(t.categoria)}</small></button>
-      <div class="amount num ${neg ? '' : 'pos'}">${neg ? '−' : '+'} ${esc(money(t.valor))}</div></div>`;
+      <div class="amount num ${neg ? '' : 'pos'}">${neg ? '−' : '+'} ${esc(money(t.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
   }).join('');
 }
 
@@ -287,10 +287,14 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = fals
 
 // ---------------------------------------------------------------- sheet (formulários)
 let sheetSubmit = null;
-function openSheet({ title, body, submitLabel = 'Salvar', onSubmit, focus }) {
+function openSheet({ title, body, submitLabel = 'Salvar', headLabel, onSubmit, focus }) {
+  // botão grande de salvar no fim do formulário: fica visível mesmo com o teclado aberto
+  const saveBtn = `<button type="submit" class="btn primary block">${esc(submitLabel)}</button>`;
+  const cut = body.indexOf('<div class="danger-zone">');
+  const fullBody = cut >= 0 ? body.slice(0, cut) + saveBtn + body.slice(cut) : body + saveBtn;
   $('sheet').innerHTML = `<form id="sheetForm" novalidate>
-    <div class="sheet-head"><button type="button" class="link" data-act="closeSheet">Cancelar</button><h2>${esc(title)}</h2><button type="submit" class="link right">${esc(submitLabel)}</button></div>
-    <div class="sheet-body">${body}</div></form>`;
+    <div class="sheet-head"><button type="button" class="link" data-act="closeSheet">Cancelar</button><h2>${esc(title)}</h2><button type="submit" class="link right">${esc(headLabel || (submitLabel.length <= 10 ? submitLabel : 'Salvar'))}</button></div>
+    <div class="sheet-body">${fullBody}</div></form>`;
   sheetSubmit = onSubmit;
   $('sheetBackdrop').hidden = false;
   document.body.style.overflow = 'hidden';
@@ -310,6 +314,7 @@ const val = id => ($(id) ? $(id).value : '');
 function openFix(f) {
   openSheet({
     title: f ? 'Editar gasto fixo' : 'Novo gasto fixo',
+    submitLabel: f ? 'Salvar alterações' : 'Adicionar gasto fixo',
     focus: f ? null : 'fNome',
     body: `<label for="fNome">Nome<input id="fNome" value="${esc(f ? f.nome : '')}" placeholder="Aluguel, internet…" autocomplete="off"></label>
       <div class="grid2"><label for="fValor">Valor (R$)<input id="fValor" inputmode="decimal" value="${esc(f ? fmtInput(f.valor) : '')}" placeholder="0,00"></label>
@@ -345,6 +350,7 @@ function openTx(t) {
   const defDate = t ? t.data : (ui.month === thisMonth() ? todayISO() : ui.month + '-01');
   openSheet({
     title: t ? 'Editar lançamento' : 'Novo lançamento',
+    submitLabel: t ? 'Salvar alterações' : 'Adicionar lançamento',
     focus: t ? null : 'tDesc',
     body: `<div class="seg" role="radiogroup" aria-label="Tipo">
         <label><input type="radio" name="tTipo" value="despesa" ${tipo === 'despesa' ? 'checked' : ''}>Despesa</label>
@@ -367,7 +373,7 @@ function openTx(t) {
       else data.lancamentos.push({ id: uid(), ...fields });
       commit();
       const m = dataISO.slice(0, 7);
-      toast(m === ui.month ? 'Lançamento salvo' : `Salvo em ${monthName(m)}`);
+      toast(m !== ui.month ? `Salvo em ${monthName(m)}` : t ? 'Lançamento atualizado' : 'Lançamento salvo');
     },
   });
 }
@@ -379,6 +385,7 @@ $('sheet').addEventListener('change', e => {
 function openGoal(g) {
   openSheet({
     title: g ? 'Editar meta' : 'Nova meta',
+    submitLabel: g ? 'Salvar alterações' : 'Criar meta',
     focus: g ? null : 'gNome',
     body: `<label for="gNome">Meta<input id="gNome" value="${esc(g ? g.nome : '')}" placeholder="Reserva de emergência" autocomplete="off"></label>
       <div class="grid2"><label for="gAlvo">Valor alvo (R$)<input id="gAlvo" inputmode="decimal" value="${esc(g ? fmtInput(g.alvo) : '')}" placeholder="10.000,00"></label>
@@ -394,7 +401,7 @@ function openGoal(g) {
       const fields = { nome, alvo, guardado: Math.max(0, guardado), prazo: val('gPrazo') || null };
       if (g) Object.assign(data.metas.find(x => x.id === g.id), fields);
       else data.metas.push({ id: uid(), ...fields });
-      commit(); toast('Meta salva');
+      commit(); toast(g ? 'Meta atualizada' : 'Meta criada');
     },
   });
 }
