@@ -8,11 +8,14 @@
     "dev": "esbuild src/app.js --bundle --format=iife --target=safari15 --outfile=www/app.js --watch"
   },
   "dependencies": {
+    "@aparajita/capacitor-biometric-auth": "10.0.0",
+    "@capacitor/app": "8.1.2",
     "@capacitor/core": "8.6.2",
     "@capacitor/filesystem": "8.1.5",
     "@capacitor/ios": "8.6.2",
     "@capacitor/preferences": "8.0.1",
-    "@capacitor/share": "8.0.3"
+    "@capacitor/share": "8.0.3",
+    "fflate": "0.8.2"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.2",

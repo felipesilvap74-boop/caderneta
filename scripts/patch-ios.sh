@@ -18,6 +18,9 @@ $PB -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationPor
 
 # Nome embaixo do ícone
 $PB -c "Set :CFBundleDisplayName Caderneta" "$PLIST" || $PB -c "Add :CFBundleDisplayName string Caderneta" "$PLIST"
+# Texto que o iPhone mostra ao pedir permissão do Face ID
+$PB -c "Add :NSFaceIDUsageDescription string 'Usamos o Face ID para proteger seus dados financeiros.'" "$PLIST" || \
+  $PB -c "Set :NSFaceIDUsageDescription 'Usamos o Face ID para proteger seus dados financeiros.'" "$PLIST"
 # Não usa criptografia própria (evita pergunta na instalação/exportação)
 $PB -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST" || true
 
