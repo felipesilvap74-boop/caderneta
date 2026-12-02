@@ -21,6 +21,14 @@ XML
 done
 sed -i 's#<color name="ic_launcher_background">[^<]*</color>#<color name="ic_launcher_background">\#0B6B4F</color>#' "$RES/values/ic_launcher_background.xml"
 
+# fundo da janela com a cor do app (claro/escuro): aparece antes da página carregar e, em Androids com
+# WebView antigo, na faixa da barra de status e da barra de navegação. Assim não fica faixa branca nem flash.
+mkdir -p "$RES/values-night"
+printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="caderneta_fundo">#EDF2EF</color>\n</resources>\n' > "$RES/values/caderneta_cores.xml"
+printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="caderneta_fundo">#070C0A</color>\n</resources>\n' > "$RES/values-night/caderneta_cores.xml"
+grep -q caderneta_fundo "$RES/values/styles.xml" || \
+  sed -i '/<style name="AppTheme.NoActionBar"/,/<\/style>/ s#<item name="android:background">@null</item>#<item name="android:background">@null</item>\n        <item name="android:windowBackground">@color/caderneta_fundo</item>#' "$RES/values/styles.xml"
+
 # tela de abertura do Android 12+: fundo verde (o ícone é o do app)
 grep -q windowSplashScreenBackground "$RES/values/styles.xml" || \
   sed -i 's#<item name="android:background">@drawable/splash</item>#<item name="android:background">@drawable/splash</item>\n        <item name="windowSplashScreenBackground">\#0A5A42</item>#' "$RES/values/styles.xml"
