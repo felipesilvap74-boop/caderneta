@@ -680,9 +680,9 @@ const EXT_ERROS = {
   formato: ['Não consegui ler esse arquivo', 'Exporte o extrato da conta em <b>OFX</b> (de preferência) ou <b>CSV</b> no app ou site do banco.'],
 };
 let extPreview = null;
-function avisoExtrato(titulo, html) {
+function avisoExtrato(titulo, html, extra = '') {
   openSheet({ title: 'Importar extrato', readOnly: true,
-    body: `<div class="panel"><h2>${esc(titulo)}</h2><p class="note">${html}</p></div>
+    body: `<div class="panel"><h2>${esc(titulo)}</h2><p class="note">${html}</p>${extra}</div>
       <p class="note">Como fazer: no app ou site do banco, abra o <b>Extrato</b> da conta, escolha o período que inclui este mês e exporte em <b>PDF</b>, <b>OFX</b> ou <b>CSV</b>. Salve no app Arquivos e depois toque em “Importar extrato” aqui.</p>
       <button type="button" class="btn primary block" data-act="importExtrato">Escolher outro arquivo</button>` });
 }
@@ -721,7 +721,24 @@ async function importarPdf(bytes, senha) {
     if (err instanceof ExtratoError) throw err;
     console.error(err); throw new ExtratoError('pdferro');
   }
-  conferirExtrato(parsePdfLines(lines, { anoPadrao: Number(thisMonth().slice(0, 4)) }));
+  ultimoPdf = lines;
+  try {
+    conferirExtrato(parsePdfLines(lines, { anoPadrao: Number(thisMonth().slice(0, 4)) }));
+  } catch (err) {
+    if (err instanceof ExtratoError && err.message === 'cartao') {
+      // se o app se enganou, dá para ler mesmo assim
+      avisoExtrato(EXT_ERROS.cartao[0], EXT_ERROS.cartao[1], '<button type="button" class="btn block" data-act="forcePdf" style="margin-top:12px">Não é fatura, ler mesmo assim</button>');
+      return;
+    }
+    throw err;
+  }
+}
+let ultimoPdf = null;
+function lerPdfMesmoAssim() {
+  if (!ultimoPdf) return;
+  closeSheet();
+  try { conferirExtrato(parsePdfLines(ultimoPdf, { anoPadrao: Number(thisMonth().slice(0, 4)), ignorarFatura: true })); }
+  catch (err) { erroExtrato(err); }
 }
 function pedirSenhaPdf(bytes, errada) {
   openSheet({
@@ -1248,6 +1265,7 @@ document.addEventListener('click', e => {
     case 'delContaGrupo': if (confirmTap(b, 'Toque de novo para excluir')) removeConta(id, true); break;
     case 'enableReminders': toggleReminders(); break;
     case 'importExtrato': closeSheet(); $('extratoFile').click(); break;
+    case 'forcePdf': lerPdfMesmoAssim(); break;
     case 'undoExtrato': if (confirmTap(b, 'Toque de novo para desfazer')) undoExtrato(); break;
     case 'testReminder': testReminder(); break;
     case 'delFix': if (confirmTap(b, 'Toque de novo para remover')) removeFix(id); break;

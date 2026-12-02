@@ -91,13 +91,17 @@ function findDate(text, ctx) {
 
 const IN_WORDS = /recebid|recebimento|\bcredito\b|cred\b|deposito|salario|proventos|rendimento|juros|estorno|devolucao|\bted\b.*receb|pix\s*(-\s*)?receb|transf.*receb|entrada/;
 const OUT_WORDS = /enviad|pagamento|\bpagto\b|\bpgto\b|\bpago\b|compra|debito|saque|tarifa|boleto|fatura|transf.*enviad|pix\s*(-\s*)?envi|saida|aplicacao|iof/;
-const SKIP = /saldo|^total\b|total de (entradas|saidas|creditos|debitos)|resumo|^periodo|^extrato|^data\b|^lancamentos?\b/;
+const SKIP = /saldo|^total\b|total de (entradas|saidas|creditos|debitos)|resumo|^periodo|^extrato|^data\b|^lancamentos?\b|^limite|cheque especial|^juros (do )?limite|^taxa de juros|custo efetivo/;
 const FOOTER = /p[aá]gina|ouvidoria|\bsac\b|gerado em|emitido em|cnpj|valores? em r\$|atendimento|central de|www\.|\.com\b|fale conosco|deficiente/i;
 
 /** Interpreta as linhas do PDF. Devolve { formato: 'PDF', banco, itens: [{ data, valor, descricao, ref, incerto }] } */
-export function parsePdfLines(lines, { anoPadrao = new Date().getFullYear() } = {}) {
+export function parsePdfLines(lines, { anoPadrao = new Date().getFullYear(), ignorarFatura = false } = {}) {
   const all = lines.map(l => l.text).join('\n');
-  if (/fatura do cart|total da fatura|pagamento m[ií]nimo|limite dispon[ií]vel/i.test(all)) throw new ExtratoError('cartao');
+  // fatura de cartão só quando tem cara de fatura E não tem cara de extrato de conta
+  // (extrato de conta pode citar "limite disponível" ou ter um "pagamento de fatura" como lançamento)
+  const pareceFatura = /pagamento m[ií]nimo/i.test(all) && /total (da|desta) fatura|valor (total )?da fatura/i.test(all);
+  const pareceConta = /saldo (anterior|do dia|final|inicial|dispon[ií]vel|em conta)|conta corrente|conta de pagamento|extrato (da |de )?conta|saldo\s*\(r\$\)/i.test(all);
+  if (pareceFatura && !pareceConta && !ignorarFatura) throw new ExtratoError('cartao');
   const banco = (BANCOS.find(([re]) => re.test(all)) || [])[1] || '';
   // ano: pelo período do extrato ("01/11/2026 a 30/11/2026") ou o mais citado no documento
   const anos = (all.match(/\b20\d{2}\b/g) || []).reduce((a, y) => { a[y] = (a[y] || 0) + 1; return a; }, {});
@@ -120,13 +124,16 @@ export function parsePdfLines(lines, { anoPadrao = new Date().getFullYear() } = 
 
   const itens = [];
   const seen = {};
-  let curDate = null, section = 0, pendingDesc = '', last = null, lastIdx = -2;
+  let curDate = null, section = 0, pendingDesc = '', last = null, lastIdx = -2, futuro = false;
   lines.forEach((l, idx) => {
     let text = l.text;
     const n = norm(text);
     const d = findDate(text, ctx);
     if (d) { curDate = d.iso; text = text.slice(d.raw.length).trim(); }
     const nt = norm(text);
+    // "lançamentos futuros" / agendamentos: ainda não aconteceram, então não contam
+    if (!text.match(MONEY) && /lancamentos futuros|agendad|programad|a vencer/.test(nt)) { futuro = true; return; }
+    if (futuro) return;
     // títulos de seção
     if (/total de (entradas|creditos)|^(entradas|creditos|recebimentos|valores recebidos)\b/.test(nt)) { section = 1; pendingDesc = ''; return; }
     if (/total de (saidas|debitos)|^(saidas|debitos|pagamentos e transferencias|valores enviados)\b/.test(nt)) { section = -1; pendingDesc = ''; return; }
