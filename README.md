@@ -4,7 +4,11 @@ App de iPhone para controlar gastos fixos do mês, lançamentos do dia a dia, li
 
 Os dados ficam salvos só no iPhone. Use **Ajustes → Fazer backup** de vez em quando e guarde o arquivo no iCloud Drive ou no WhatsApp.
 
-## Baixar e instalar
+## Usar pelo link (sem instalar)
+
+Abra **https://felipesilvap74-boop.github.io/caderneta/** no Safari do iPhone, toque em **Compartilhar → Adicionar à Tela de Início** e use sempre pelo ícone. Funciona sem internet. Face ID e lembretes por notificação existem só no app instalado.
+
+## Baixar e instalar (.ipa)
 
 1. Abra **Releases** neste repositório (menu à direita, ou `/releases/latest`).
 2. Baixe o arquivo `Caderneta.ipa` da versão mais nova.
