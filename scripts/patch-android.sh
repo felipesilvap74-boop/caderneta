@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Ajusta o projeto Android gerado pelo Capacitor: ícones, tela de abertura, ícone de notificação,
+# tela até as bordas (edge-to-edge), só retrato e número da versão.
+# Roda no GitHub Actions depois de "npx cap add android".
+# Variáveis opcionais: VERSAO_CODIGO (inteiro que sempre aumenta) e VERSAO_NOME (ex.: 1.0.3)
+set -euo pipefail
+RES=android/app/src/main/res
+
+# ícones (adaptável + antigos), ícone da notificação e telas de abertura (gerados por scripts/gerar-icone.py)
+cp -R assets/android/res/. "$RES/"
+
+# ícone adaptável: o fundo também é imagem (degradê), não uma cor
+for n in ic_launcher ic_launcher_round; do
+  cat > "$RES/mipmap-anydpi-v26/$n.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+XML
+done
+sed -i 's#<color name="ic_launcher_background">[^<]*</color>#<color name="ic_launcher_background">\#0B6B4F</color>#' "$RES/values/ic_launcher_background.xml"
+
+# tela de abertura do Android 12+: fundo verde (o ícone é o do app)
+grep -q windowSplashScreenBackground "$RES/values/styles.xml" || \
+  sed -i 's#<item name="android:background">@drawable/splash</item>#<item name="android:background">@drawable/splash</item>\n        <item name="windowSplashScreenBackground">\#0A5A42</item>#' "$RES/values/styles.xml"
+
+# tela até as bordas: o app desenha atrás da barra de status e da barra de navegação
+MAIN=$(find android/app/src/main/java -name MainActivity.java | head -1)
+PKG=$(grep -m1 '^package ' "$MAIN")
+cat > "$MAIN" <<JAVA
+$PKG
+
+import android.os.Bundle;
+import androidx.activity.EdgeToEdge;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        EdgeToEdge.enable(this);
+        super.onCreate(savedInstanceState);
+    }
+}
+JAVA
+
+# só retrato
+grep -q 'android:screenOrientation' android/app/src/main/AndroidManifest.xml || \
+  sed -i '0,/<activity/s//<activity\n            android:screenOrientation="portrait"/' android/app/src/main/AndroidManifest.xml
+
+# número da versão (tem que aumentar a cada versão para instalar por cima)
+sed -i "s/versionCode 1\$/versionCode ${VERSAO_CODIGO:-1}/; s/versionName \"1.0\"/versionName \"${VERSAO_NOME:-1.0}\"/" android/app/build.gradle
+
+echo "Projeto Android ajustado."

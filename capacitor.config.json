@@ -5,5 +5,15 @@
   "ios": {
     "contentInset": "never",
     "scrollEnabled": true
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_caderneta",
+      "iconColor": "#0E7A57"
+    }
   }
 }

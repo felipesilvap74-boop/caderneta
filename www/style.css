@@ -20,8 +20,9 @@
   --f-body:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --f-display:-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
   --f-num:ui-rounded, -apple-system, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
-  --safe-t:env(safe-area-inset-top, 0px); --safe-b:env(safe-area-inset-bottom, 0px);
-  --safe-l:env(safe-area-inset-left, 0px); --safe-r:env(safe-area-inset-right, 0px);
+  /* bordas da tela: env() no iPhone e navegadores; no Android o app também recebe --safe-area-inset-* */
+  --safe-t:max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --safe-b:max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --safe-l:max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px)); --safe-r:max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
   --header-h:60px; --tab-h:64px; --tab-gap:max(10px, calc(var(--safe-b) - 12px));
   --r-card:26px; --r-inner:16px;
   color-scheme:light;

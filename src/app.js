@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -23,6 +23,12 @@ const REM_DIAS = [0, 1, 2, 3, 5, 7];
 const BACKUP_DIAS = 30;
 const LOCK_GRACE_MS = 30000; // volta em menos de 30 s não pede Face ID de novo
 const isNative = Capacitor.isNativePlatform();
+const plataforma = Capacitor.getPlatform(); // 'ios' | 'android' | 'web'
+const isAndroid = plataforma === 'android';
+const pareceIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const APARELHO = plataforma === 'ios' || (plataforma === 'web' && pareceIOS) ? 'iPhone' : 'celular';
+// onde liberar as notificações em cada sistema
+const ONDE_NOTIF = isAndroid ? 'Configurações do celular → Apps → Caderneta → Notificações' : 'Ajustes do iPhone → Caderneta → Notificações';
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = v => (data.prefs.ocultar ? 'R$ •••' : BRL.format(Number(v) || 0));
@@ -254,7 +260,7 @@ function renderSummary(c) {
 
 // versão pelo link (Safari): ensina a colocar na Tela de Início, onde os dados ficam guardados no "app"
 const standalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-const ehIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ehIOS = pareceIOS;
 function renderInstall() {
   const el = $('installNudge');
   let dispensado = false;
@@ -267,7 +273,7 @@ function renderNudge() {
   const el = $('backupNudge');
   const dias = data.ultimoBackup ? Math.floor((Date.now() - new Date(data.ultimoBackup).getTime()) / 864e5) : null;
   if (!hasData() || (dias !== null && dias < BACKUP_DIAS)) { el.innerHTML = ''; return; }
-  const msg = dias === null ? 'Você ainda não fez backup. Os dados ficam só neste iPhone.' : `Último backup há ${dias} dias.`;
+  const msg = dias === null ? `Você ainda não fez backup. Os dados ficam só neste ${APARELHO}.` : `Último backup há ${dias} dias.`;
   el.innerHTML = `<div class="nudge"><span>${esc(msg)}</span><button class="btn small primary" data-act="exportBackup">Fazer backup</button></div>`;
 }
 
@@ -381,7 +387,7 @@ function renderContas(c) {
 function renderRemindNudge(n) {
   const el = $('remindNudge');
   if (!isNative || data.prefs.lembretes.on || !n) { el.innerHTML = ''; return; }
-  el.innerHTML = '<div class="nudge"><span>Quer um aviso no iPhone antes de cada conta vencer?</span><button class="btn small primary" data-act="enableReminders">Ativar lembretes</button></div>';
+  el.innerHTML = `<div class="nudge"><span>Quer um aviso no ${APARELHO} antes de cada conta vencer?</span><button class="btn small primary" data-act="enableReminders">Ativar lembretes</button></div>`;
 }
 
 function renderTx() {
@@ -455,8 +461,8 @@ function renderSettings() {
   sw.setAttribute('aria-checked', String(data.prefs.bio));
   sw.disabled = !isNative;
   $('bioNote').textContent = !isNative ? 'Disponível só no app instalado (não na versão pelo link).'
-    : data.prefs.bio ? `O app pede o ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
-    : `Pede o ${label} (ou o código do iPhone) para abrir o app.`;
+    : data.prefs.bio ? `O app pede ${bioArt()} ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
+    : `Pede ${bioArt()} ${label} (ou ${isAndroid ? 'o PIN/padrão do celular' : 'o código do iPhone'}) para abrir o app.`;
   $('hideSwitch').setAttribute('aria-checked', String(hidden));
   const tm = thisMonth(), ext = data.extratos[tm];
   const nExt = data.lancamentos.filter(t => t.origem === 'extrato' && t.data.slice(0, 7) === tm);
@@ -473,14 +479,14 @@ function renderSettings() {
   if (document.activeElement !== $('remHora')) $('remHora').value = L.hora;
   $('remOpts').hidden = !L.on; $('remTest').hidden = !isNative;
   $('remNote').textContent = !isNative ? 'Disponível só no app instalado (não na versão pelo link).'
-    : reminders.denied ? 'Notificações bloqueadas. Libere em Ajustes do iPhone → Caderneta → Notificações.'
+    : reminders.denied ? `Notificações bloqueadas. Libere em ${ONDE_NOTIF}.`
     : L.on ? (reminders.count === null ? 'Agendando…' : `${reminders.count} ${reminders.count === 1 ? 'aviso agendado' : 'avisos agendados'} para os próximos 3 meses.`)
-    : 'Notificação no iPhone para cada conta que ainda não foi paga.';
+    : `Notificação no ${APARELHO} para cada conta que ainda não foi paga.`;
   document.querySelectorAll('#themeSeg input').forEach(r => { r.checked = r.value === data.prefs.tema; });
   $('catsInfo').textContent = `${data.categorias.length} categorias de despesa. Crie, renomeie e escolha a cor de cada uma.`;
   $('backupInfo').textContent = data.ultimoBackup
-    ? `Último backup: ${new Date(data.ultimoBackup).toLocaleDateString('pt-BR')}. Os dados ficam salvos só neste iPhone.`
-    : 'Você ainda não fez backup. Os dados ficam salvos só neste iPhone.';
+    ? `Último backup: ${new Date(data.ultimoBackup).toLocaleDateString('pt-BR')}. Os dados ficam salvos só neste ${APARELHO}.`
+    : `Você ainda não fez backup. Os dados ficam salvos só neste ${APARELHO}.`;
 }
 
 // ---------------------------------------------------------------- toast
@@ -884,7 +890,7 @@ function undoExtrato() {
   commit(); toast(`Importação desfeita (${n} lançamento${n === 1 ? '' : 's'} removido${n === 1 ? '' : 's'})`);
 }
 
-// ---------------------------------------------------------------- lembretes (notificações no iPhone)
+// ---------------------------------------------------------------- lembretes (notificações no celular)
 const reminders = { count: null, denied: false };
 let scheduleT = null;
 function scheduleSoon() { if (!isNative) return; clearTimeout(scheduleT); scheduleT = setTimeout(scheduleReminders, 1200); }
@@ -913,14 +919,14 @@ async function askNotifPermission() {
   return !reminders.denied;
 }
 async function toggleReminders() {
-  if (!isNative) { toast('Os lembretes funcionam no app do iPhone.'); return; }
+  if (!isNative) { toast('Os lembretes funcionam só no app instalado.'); return; }
   if (data.prefs.lembretes.on) { data.prefs.lembretes.on = false; commit(); toast('Lembretes desligados'); return; }
-  if (!(await askNotifPermission())) { render(); toast('Permita as notificações em Ajustes do iPhone → Caderneta.'); return; }
+  if (!(await askNotifPermission())) { render(); toast(`Permita as notificações em ${ONDE_NOTIF}.`); return; }
   data.prefs.lembretes.on = true; commit(); toast('Lembretes ligados');
 }
 async function testReminder() {
-  if (!isNative) { toast('Os lembretes funcionam no app do iPhone.'); return; }
-  if (!(await askNotifPermission())) { render(); toast('Permita as notificações em Ajustes do iPhone → Caderneta.'); return; }
+  if (!isNative) { toast('Os lembretes funcionam só no app instalado.'); return; }
+  if (!(await askNotifPermission())) { render(); toast(`Permita as notificações em ${ONDE_NOTIF}.`); return; }
   await LocalNotifications.schedule({ notifications: [{ id: 999, title: 'Lembrete de teste', body: 'É assim que a Caderneta avisa quando uma conta vai vencer.', schedule: { at: new Date(Date.now() + 5000) }, extra: { tab: 'contas' } }] });
   toast('Lembrete de teste em 5 segundos');
 }
@@ -1199,7 +1205,7 @@ $('importFile').addEventListener('change', e => {
       title: 'Restaurar backup',
       submitLabel: 'Restaurar',
       body: `<p>Backup de <b>${esc(quando)}</b> com ${novo.fixos.length + novo.contas.length} contas, ${novo.lancamentos.length} lançamentos e ${novo.metas.length} metas.</p>
-        <p class="note">Os dados atuais deste iPhone serão substituídos pelos do backup.</p>`,
+        <p class="note">Os dados atuais deste ${APARELHO} serão substituídos pelos do backup.</p>`,
       onSubmit() { data = novo; commit(); toast('Backup restaurado'); },
     });
   };
@@ -1213,17 +1219,24 @@ const lockState = { locked: false, authenticating: false, awayAt: null };
 async function checkBio() {
   try {
     const r = await BiometricAuth.checkBiometry();
-    const label = r.biometryType === BiometryType.faceId ? 'Face ID' : r.biometryType === BiometryType.touchId ? 'Touch ID' : 'código do iPhone';
+    const label = r.biometryType === BiometryType.faceId ? 'Face ID'
+      : r.biometryType === BiometryType.touchId ? 'Touch ID'
+      : r.biometryType === BiometryType.fingerprintAuthentication ? 'digital'
+      : r.biometryType === BiometryType.faceAuthentication ? 'reconhecimento facial'
+      : r.biometryType === BiometryType.irisAuthentication ? 'íris'
+      : isAndroid ? 'bloqueio de tela' : 'código do iPhone';
     bioInfo = { ok: !!(r.isAvailable || r.deviceIsSecure), label };
   } catch { bioInfo = { ok: false, label: 'Face ID' }; }
   return bioInfo;
 }
+// artigo certo para o nome do bloqueio: "o Face ID", "a digital", "a íris"…
+const bioArt = () => (bioInfo && ['digital', 'íris'].includes(bioInfo.label) ? 'a' : 'o');
 function showLock(msg) {
-  $('lockMsg').textContent = msg || `Use o ${bioInfo ? bioInfo.label : 'Face ID'} para abrir.`;
+  $('lockMsg').textContent = msg || `Use ${bioArt()} ${bioInfo ? bioInfo.label : 'Face ID'} para abrir.`;
   $('lock').hidden = false;
 }
 const hideLock = () => { $('lock').hidden = true; };
-const authOpts = reason => ({ reason, cancelTitle: 'Cancelar', allowDeviceCredential: true, iosFallbackTitle: 'Usar código' });
+const authOpts = reason => ({ reason, cancelTitle: 'Cancelar', allowDeviceCredential: true, iosFallbackTitle: 'Usar código', androidTitle: 'Caderneta', androidSubtitle: reason, androidConfirmationRequired: false });
 async function unlock() {
   if (lockState.authenticating) return;
   lockState.authenticating = true;
@@ -1233,11 +1246,11 @@ async function unlock() {
   } catch (e) {
     const code = e && e.code;
     if (['passcodeNotSet', 'noDeviceCredential', 'biometryNotAvailable'].includes(code)) {
-      // sem Face ID e sem código no iPhone: não dá para travar, então libera e desliga o bloqueio
+      // sem biometria e sem código/PIN no aparelho: não dá para travar, então libera e desliga o bloqueio
       data.prefs.bio = false; lockState.locked = false; hideLock(); commit();
-      toast('Bloqueio desligado: ative o Face ID ou um código no iPhone.');
+      toast(isAndroid ? 'Bloqueio desligado: cadastre uma digital ou um bloqueio de tela no celular.' : 'Bloqueio desligado: ative o Face ID ou um código no iPhone.');
     } else {
-      showLock(code === 'biometryLockout' ? 'Muitas tentativas. Toque em Desbloquear para usar o código do iPhone.' : 'Toque em Desbloquear para tentar de novo.');
+      showLock(code === 'biometryLockout' ? `Muitas tentativas. Toque em Desbloquear para usar ${isAndroid ? 'o PIN/padrão do celular' : 'o código do iPhone'}.` : 'Toque em Desbloquear para tentar de novo.');
     }
   } finally { lockState.authenticating = false; }
 }
@@ -1245,7 +1258,7 @@ async function toggleBio() {
   if (!isNative) return;
   if (data.prefs.bio) { data.prefs.bio = false; commit(); toast('Bloqueio desligado'); return; }
   const info = await checkBio();
-  if (!info.ok) { toast('Ative o Face ID ou um código nos Ajustes do iPhone primeiro.'); return; }
+  if (!info.ok) { toast(isAndroid ? 'Cadastre uma digital ou um bloqueio de tela nas configurações do celular primeiro.' : 'Ative o Face ID ou um código nos Ajustes do iPhone primeiro.'); return; }
   lockState.authenticating = true;
   try {
     await BiometricAuth.authenticate(authOpts('Ativar o bloqueio da Caderneta'));
@@ -1264,6 +1277,14 @@ if (isNative) {
   });
 }
 $('unlockBtn').onclick = () => unlock();
+if (isAndroid) {
+  App.addListener('backButton', () => {
+    if (!$('lock').hidden) { App.minimizeApp(); return; }
+    if (!$('sheetBackdrop').hidden) { closeSheet(); return; }
+    if (ui.tab !== 'resumo') { setTab('resumo'); return; }
+    App.minimizeApp();
+  });
+}
 
 // ---------------------------------------------------------------- confirmação em dois toques
 const armed = new WeakMap();
@@ -1288,11 +1309,12 @@ function applyTheme() {
   // versão pelo link: a barra de status (hora, bateria) acompanha a cor do fundo
   $('themeColor').setAttribute('content', isDark() ? '#070C0A' : '#EDF2EF');
   // texto da barra de status (hora, bateria) claro no tema escuro e escuro no tema claro
-  if (isNative) StatusBar.setStyle({ style: t === 'auto' ? Style.Default : t === 'escuro' ? Style.Dark : Style.Light }).catch(() => {});
+  if (isAndroid) SystemBars.setStyle({ style: t === 'auto' ? SystemBarsStyle.Default : t === 'escuro' ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+  else if (isNative) StatusBar.setStyle({ style: t === 'auto' ? Style.Default : t === 'escuro' ? Style.Dark : Style.Light }).catch(() => {});
 }
 function setTheme(t) {
   data.prefs.tema = t; applyTheme(); commit();
-  toast(t === 'auto' ? 'Tema automático (segue o iPhone)' : t === 'escuro' ? 'Tema escuro' : 'Tema claro');
+  toast(t === 'auto' ? `Tema automático (segue o ${APARELHO})` : t === 'escuro' ? 'Tema escuro' : 'Tema claro');
 }
 systemDark.addEventListener('change', () => { if (data.prefs.tema === 'auto') { applyTheme(); render(); } });
 $('themeBtn').onclick = () => setTheme(isDark() ? 'claro' : 'escuro');
