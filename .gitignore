@@ -3,3 +3,4 @@ ios/
 www/app.js
 *.ipa
 .DS_Store
+www/vendor/

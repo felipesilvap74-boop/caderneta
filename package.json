@@ -4,8 +4,9 @@
   "private": true,
   "description": "Caderneta Financeira: controle de gastos fixos, lançamentos e metas para iPhone",
   "scripts": {
-    "build": "esbuild src/app.js --bundle --format=iife --target=safari15 --minify --outfile=www/app.js",
-    "dev": "esbuild src/app.js --bundle --format=iife --target=safari15 --outfile=www/app.js --watch"
+    "build": "npm run copy-pdf && esbuild src/app.js --bundle --format=iife --target=safari15 --minify --outfile=www/app.js",
+    "dev": "esbuild src/app.js --bundle --format=iife --target=safari15 --outfile=www/app.js --watch",
+    "copy-pdf": "mkdir -p www/vendor && cp node_modules/pdfjs-dist/legacy/build/pdf.min.mjs node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs www/vendor/"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "10.0.0",
@@ -17,7 +18,8 @@
     "@capacitor/preferences": "8.0.1",
     "@capacitor/share": "8.0.3",
     "@capacitor/status-bar": "8.0.4",
-    "fflate": "0.8.2"
+    "fflate": "0.8.2",
+    "pdfjs-dist": "6.4.299"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.2",

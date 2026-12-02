@@ -241,3 +241,4 @@ table.rep tfoot td{font-weight:700}
 .ext-renda{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
 .warn-txt{color:var(--warn)}
 .ext-item .num{white-space:nowrap}
+.ext-txt b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

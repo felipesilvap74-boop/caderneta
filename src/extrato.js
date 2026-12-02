@@ -188,7 +188,11 @@ export function entradasDoMes(itens, mes) {
   const doMes = itens.filter(i => i.data.slice(0, 7) === mes);
   const entradas = doMes.filter(i => i.valor > 0).map(i => {
     const suspeito = SUSPEITO.test(i.descricao) && !RENDA_REAL.test(i.descricao); // rendimento/juros contam como entrada
-    return { ...i, marcado: !suspeito, motivo: suspeito ? 'parece resgate, estorno ou transferência entre suas contas' : '', categoria: sugerirCategoria(i.descricao) };
+    const semSinal = i.incerto === 'sem-sinal';
+    const motivo = suspeito ? 'parece resgate, estorno ou transferência entre suas contas'
+      : semSinal ? 'o extrato não diz se entrou ou saiu: confira'
+      : i.incerto === 'palavra' ? 'identificado pela descrição: confira' : '';
+    return { ...i, marcado: !suspeito && !semSinal, motivo, categoria: sugerirCategoria(i.descricao) };
   });
   return { entradas, saidas: doMes.length - entradas.length, outrosMeses: itens.length - doMes.length };
 }

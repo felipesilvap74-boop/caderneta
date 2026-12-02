@@ -9,6 +9,7 @@ import { BiometricAuth, BiometryType } from '@aparajita/capacitor-biometric-auth
 import { buildXlsx, excelDate } from './xlsx.js';
 import { buildReminders } from './reminders.js';
 import { decodeBytes, parseStatement, entradasDoMes, ExtratoError } from './extrato.js';
+import { pdfLines, parsePdfLines } from './extrato-pdf.js';
 
 // ---------------------------------------------------------------- constantes
 const KEY = 'caderneta_v1';
@@ -450,7 +451,7 @@ function renderSettings() {
   $('extUndo').hidden = !ext;
   $('extInfo').textContent = ext
     ? `${monthName(tm)}: ${nExt.length} entrada(s) importada(s), total ${money(nExt.reduce((s, t) => s + t.valor, 0))}${ext.semRenda ? ', no lugar da renda fixa' : ''}. Importado em ${new Date(ext.em).toLocaleDateString('pt-BR')}.`
-    : `Importe o extrato da conta (OFX ou CSV) e o app soma o que você recebeu em ${monthName(tm)}.`;
+    : `Importe o extrato da conta (PDF, OFX ou CSV) e o app soma o que você recebeu em ${monthName(tm)}.`;
   const L = data.prefs.lembretes;
   $('remSwitch').setAttribute('aria-checked', String(L.on));
   $('remSwitch').disabled = !isNative;
@@ -670,7 +671,9 @@ function removeConta(id, grupoTodo) {
 
 // ---------------------------------------------------------------- extrato do banco (só o mês atual)
 const EXT_ERROS = {
-  pdf: ['Esse arquivo é PDF', 'O PDF muda de banco para banco e o app poderia somar errado. No app ou site do banco, exporte o extrato em <b>OFX</b> (de preferência) ou <b>CSV/planilha</b> e importe esse arquivo.'],
+  pdfimagem: ['Esse PDF é uma imagem', 'O arquivo não tem texto (parece foto ou digitalização), então não dá para ler os valores. Baixe o extrato direto do app ou site do banco.'],
+  pdfvazio: ['Não achei lançamentos nesse PDF', 'Confira se é o extrato da <b>conta</b>, e não a fatura do cartão ou um comprovante.'],
+  pdferro: ['Não consegui abrir esse PDF', 'O arquivo pode estar corrompido. Baixe o extrato de novo no app ou site do banco.'],
   excel: ['Esse arquivo é do Excel', 'Exporte o extrato em <b>OFX</b> no app do banco. Se só tiver Excel, abra a planilha e salve como <b>CSV</b>.'],
   cartao: ['Essa é a fatura do cartão', 'Para puxar o que você recebeu, importe o extrato da <b>conta</b>, não a fatura do cartão de crédito.'],
   vazio: ['Não achei lançamentos nesse arquivo', 'Confira se é o extrato da conta e exporte de novo em <b>OFX</b> ou <b>CSV</b>.'],
@@ -680,34 +683,78 @@ let extPreview = null;
 function avisoExtrato(titulo, html) {
   openSheet({ title: 'Importar extrato', readOnly: true,
     body: `<div class="panel"><h2>${esc(titulo)}</h2><p class="note">${html}</p></div>
-      <p class="note">Como fazer: no app ou site do banco, abra o <b>Extrato</b>, toque em exportar/compartilhar e escolha <b>OFX</b> ou <b>CSV</b>. Salve no app Arquivos e depois toque em “Importar extrato” aqui.</p>
+      <p class="note">Como fazer: no app ou site do banco, abra o <b>Extrato</b> da conta, escolha o período que inclui este mês e exporte em <b>PDF</b>, <b>OFX</b> ou <b>CSV</b>. Salve no app Arquivos e depois toque em “Importar extrato” aqui.</p>
       <button type="button" class="btn primary block" data-act="importExtrato">Escolher outro arquivo</button>` });
 }
 $('extratoFile').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  const mes = thisMonth(); // só o mês atual
   try {
-    const st = parseStatement(decodeBytes(await file.arrayBuffer()));
-    const r = entradasDoMes(st.itens, mes);
-    // já importadas ou já desmarcadas por você numa importação anterior
-    const ja = new Set([...data.lancamentos.filter(t => t.ref).map(t => t.ref), ...((data.extratos[mes] && data.extratos[mes].ignorados) || [])]);
-    const novas = r.entradas.filter(x => !ja.has(x.ref));
-    const repetidas = r.entradas.length - novas.length;
-    if (!novas.length) {
-      avisoExtrato(repetidas ? 'Essas entradas já foram importadas' : `Nenhuma entrada de ${monthName(mes)} nesse extrato`,
-        repetidas ? `As ${repetidas} entradas de ${esc(monthName(mes))} desse arquivo já foram conferidas antes (importadas ou desmarcadas por você).`
-          : `O arquivo tem ${st.itens.length} lançamentos, mas nenhum dinheiro recebido em ${esc(monthName(mes))}. Confira se o período do extrato inclui este mês.`);
-      return;
-    }
-    extPreview = { st, novas, mes };
-    openExtratoPreview(r, repetidas);
-  } catch (err) {
-    if (err instanceof ExtratoError) { const [t, h] = EXT_ERROS[err.message] || EXT_ERROS.formato; avisoExtrato(t, h); }
-    else { console.error(err); avisoExtrato(...EXT_ERROS.formato); }
-  }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (String.fromCharCode(...bytes.slice(0, 5)) === '%PDF-') { await importarPdf(bytes); return; }
+    conferirExtrato(parseStatement(decodeBytes(bytes)));
+  } catch (err) { erroExtrato(err); }
 });
+function erroExtrato(err) {
+  if (err instanceof ExtratoError) { const [t, h] = EXT_ERROS[err.message] || EXT_ERROS.formato; avisoExtrato(t, h); }
+  else { console.error(err); avisoExtrato(...EXT_ERROS.formato); }
+}
+// o leitor de PDF (pdf.js, da Mozilla) só é carregado quando você escolhe um PDF
+let pdfjsP = null;
+function loadPdfjs() {
+  if (!pdfjsP) {
+    const url = new URL('vendor/pdf.min.mjs', location.href).href;
+    pdfjsP = import(url).then(m => { m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.mjs', location.href).href; return m; })
+      .catch(err => { pdfjsP = null; throw err; });
+  }
+  return pdfjsP;
+}
+async function importarPdf(bytes, senha) {
+  toast('Lendo o extrato…');
+  let lines;
+  try {
+    const pdfjs = await loadPdfjs();
+    lines = await pdfLines(pdfjs, bytes.slice(), senha); // cópia: o leitor consome o arquivo
+  } catch (err) {
+    if (err && err.name === 'PasswordException') { pedirSenhaPdf(bytes, err.code === 2); return; }
+    if (err instanceof ExtratoError) throw err;
+    console.error(err); throw new ExtratoError('pdferro');
+  }
+  conferirExtrato(parsePdfLines(lines, { anoPadrao: Number(thisMonth().slice(0, 4)) }));
+}
+function pedirSenhaPdf(bytes, errada) {
+  openSheet({
+    title: 'PDF com senha',
+    submitLabel: 'Abrir extrato',
+    headLabel: 'Abrir',
+    focus: 'pdfSenha',
+    body: `<p class="note">${errada ? '<b class="neg">Senha errada.</b> Tente de novo.' : 'Esse extrato está protegido por senha.'} Muitos bancos usam parte do seu CPF. A senha costuma aparecer no e-mail ou no app do banco.</p>
+      <label for="pdfSenha">Senha do PDF<input id="pdfSenha" type="password" autocomplete="off" autocapitalize="off"></label>`,
+    onSubmit() {
+      const senha = val('pdfSenha');
+      if (!senha) { toast('Digite a senha.'); return false; }
+      return () => importarPdf(bytes, senha).catch(erroExtrato);
+    },
+  });
+}
+function conferirExtrato(st) {
+  const mes = thisMonth(); // só o mês atual
+  const r = entradasDoMes(st.itens, mes);
+  // já importadas ou já desmarcadas por você numa importação anterior
+  const ja = new Set([...data.lancamentos.filter(t => t.ref).map(t => t.ref), ...((data.extratos[mes] && data.extratos[mes].ignorados) || [])]);
+  const novas = r.entradas.filter(x => !ja.has(x.ref));
+  const repetidas = r.entradas.length - novas.length;
+  if (!novas.length) {
+    avisoExtrato(repetidas ? 'Essas entradas já foram importadas' : `Nenhuma entrada de ${monthName(mes)} nesse extrato`,
+      repetidas ? `As ${repetidas} entradas de ${esc(monthName(mes))} desse arquivo já foram conferidas antes (importadas ou desmarcadas por você).`
+        : `O arquivo tem ${st.itens.length} lançamentos, mas nenhum dinheiro recebido em ${esc(monthName(mes))}. Confira se o período do extrato inclui este mês.`);
+    return;
+  }
+  extPreview = { st, novas, mes };
+  $('toast').hidden = true;
+  openExtratoPreview(r, repetidas);
+}
 function extTotal() {
   const marc = [...$('sheet').querySelectorAll('input[name="ext"]:checked')].map(i => extPreview.novas[Number(i.value)]);
   return { marc, total: marc.reduce((s, x) => s + x.valor, 0) };
@@ -721,7 +768,7 @@ function openExtratoPreview(r, repetidas) {
       <span class="num pos">${esc(fmt(x.valor))}</span></label>`).join('');
   const ign = [r.saidas ? `${r.saidas} saída(s)` : '', r.outrosMeses ? `${r.outrosMeses} lançamento(s) de outros meses` : '', repetidas ? `${repetidas} entrada(s) já conferida(s) antes` : ''].filter(Boolean).join(', ');
   openSheet({
-    title: 'Entradas do extrato',
+    title: st.formato === 'PDF' ? 'Entradas do extrato (PDF)' : 'Entradas do extrato',
     submitLabel: 'Usar estas entradas',
     headLabel: 'Usar',
     body: `<div class="kpi ext-hero"><span class="label">Recebido em ${esc(monthName(mes))}${st.banco ? ' · ' + esc(st.banco) : ''}</span>
