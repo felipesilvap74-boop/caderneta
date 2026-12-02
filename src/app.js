@@ -8,6 +8,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { BiometricAuth, BiometryType } from '@aparajita/capacitor-biometric-auth';
 import { buildXlsx, excelDate } from './xlsx.js';
 import { buildReminders } from './reminders.js';
+import { decodeBytes, parseStatement, entradasDoMes, ExtratoError } from './extrato.js';
 
 // ---------------------------------------------------------------- constantes
 const KEY = 'caderneta_v1';
@@ -57,7 +58,7 @@ const daysInMonth = m => { const [y, mo] = m.split('-').map(Number); return new 
 const defaultCats = () => DEFAULT_CATS.map(([nome, cor]) => ({ nome, cor }));
 const defaultPrefs = () => ({ ocultar: false, bio: false, tema: 'auto', lembretes: { on: false, dias: 1, hora: '09:00' } });
 const empty = () => ({
-  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, contas: [], lancamentos: [], metas: [],
+  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, contas: [], lancamentos: [], metas: [], extratos: {},
   categorias: defaultCats(), prefs: defaultPrefs(), ultimoBackup: null,
 });
 const num = v => (isFinite(Number(v)) ? Number(v) : 0);
@@ -77,6 +78,7 @@ function normalize(d) {
   const lancamentos = (Array.isArray(d.lancamentos) ? d.lancamentos : []).filter(isObj).map(t => ({
     id: str(t.id) || uid(), tipo: t.tipo === 'receita' ? 'receita' : 'despesa', descricao: str(t.descricao),
     valor: num(t.valor), data: /^\d{4}-\d{2}-\d{2}$/.test(t.data) ? t.data : todayISO(), categoria: str(t.categoria) || FALLBACK_CAT,
+    ...(t.origem === 'extrato' ? { origem: 'extrato', ref: str(t.ref) } : {}),
   }));
   // categorias de despesa: as salvas, ou as padrão para quem vem da versão anterior
   let categorias = Array.isArray(d.categorias)
@@ -97,6 +99,8 @@ function normalize(d) {
     pagos: isObj(d.pagos) ? Object.fromEntries(Object.entries(d.pagos).filter(e => isObj(e[1]))) : {},
     contas,
     lancamentos,
+    // meses com extrato importado: { 'AAAA-MM': { banco, em, semRenda } }
+    extratos: isObj(d.extratos) ? Object.fromEntries(Object.entries(d.extratos).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && isObj(v)).map(([k, v]) => [k, { banco: str(v.banco), em: str(v.em), semRenda: !!v.semRenda, ignorados: Array.isArray(v.ignorados) ? v.ignorados.filter(x => typeof x === 'string').slice(-500) : [] }])) : {},
     metas: (Array.isArray(d.metas) ? d.metas : []).filter(isObj).map(g => ({
       id: str(g.id) || uid(), nome: str(g.nome), alvo: num(g.alvo), guardado: Math.max(0, num(g.guardado)),
       prazo: /^\d{4}-\d{2}$/.test(g.prazo) ? g.prazo : null,
@@ -175,7 +179,8 @@ function calc(m) {
   const desp = tx.filter(t => t.tipo === 'despesa');
   const varTotal = desp.reduce((s, t) => s + t.valor, 0);
   const recTotal = tx.filter(t => t.tipo === 'receita').reduce((s, t) => s + t.valor, 0);
-  const entradas = data.renda + recTotal;
+  const ext = data.extratos[m];
+  const entradas = (ext && ext.semRenda ? 0 : data.renda) + recTotal;
   const porCat = {};
   contas.forEach(b => { porCat[b.categoria] = (porCat[b.categoria] || 0) + b.valor; });
   desp.forEach(t => { porCat[t.categoria] = (porCat[t.categoria] || 0) + t.valor; });
@@ -226,7 +231,8 @@ function render() {
 
 function renderSummary(c) {
   $('sumIn').textContent = money(c.entradas);
-  $('sumInSub').textContent = c.recTotal ? `+ ${money(c.recTotal)} extras` : data.renda ? 'renda mensal' : 'defina em Ajustes';
+  const ext = data.extratos[ui.month];
+  $('sumInSub').textContent = ext ? `pelo extrato${ext.banco ? ' · ' + ext.banco : ''}` : c.recTotal ? `+ ${money(c.recTotal)} extras` : data.renda ? 'renda mensal' : 'defina em Ajustes';
   $('sumFix').textContent = money(c.fixTotal);
   $('sumFixSub').textContent = `${c.pagosN} de ${c.contas.length} pagas`;
   $('sumVar').textContent = money(c.varTotal);
@@ -374,7 +380,7 @@ function renderTx() {
     const d = t.data.split('-').reverse().slice(0, 2).join('/');
     const neg = t.tipo === 'despesa';
     return `<div class="row tappable" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${neg ? catColor(t.categoria) : 'var(--ok)'};width:12px;height:12px;margin:0"></span>
-      <button class="name" data-act="editTx" data-id="${esc(t.id)}"><b>${esc(t.descricao)}</b><small><span class="num">${esc(d)}</span> · ${esc(t.categoria)}</small></button>
+      <button class="name" data-act="editTx" data-id="${esc(t.id)}"><b>${esc(t.descricao)}</b><small><span class="num">${esc(d)}</span> · ${esc(t.categoria)}</small>${t.origem === 'extrato' ? ' <span class="chip">extrato</span>' : ''}</button>
       <div class="amount num ${neg ? '' : 'pos'}">${neg ? '−' : '+'} ${esc(money(t.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
   }).join('');
 }
@@ -439,6 +445,12 @@ function renderSettings() {
     : data.prefs.bio ? `O app pede o ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
     : `Pede o ${label} (ou o código do iPhone) para abrir o app.`;
   $('hideSwitch').setAttribute('aria-checked', String(hidden));
+  const tm = thisMonth(), ext = data.extratos[tm];
+  const nExt = data.lancamentos.filter(t => t.origem === 'extrato' && t.data.slice(0, 7) === tm);
+  $('extUndo').hidden = !ext;
+  $('extInfo').textContent = ext
+    ? `${monthName(tm)}: ${nExt.length} entrada(s) importada(s), total ${money(nExt.reduce((s, t) => s + t.valor, 0))}${ext.semRenda ? ', no lugar da renda fixa' : ''}. Importado em ${new Date(ext.em).toLocaleDateString('pt-BR')}.`
+    : `Importe o extrato da conta (OFX ou CSV) e o app soma o que você recebeu em ${monthName(tm)}.`;
   const L = data.prefs.lembretes;
   $('remSwitch').setAttribute('aria-checked', String(L.on));
   $('remSwitch').disabled = !isNative;
@@ -562,6 +574,11 @@ function openTx(t) {
   });
 }
 $('sheet').addEventListener('change', e => {
+  if (e.target.name === 'ext' && extPreview) {
+    const { marc, total } = extTotal();
+    $('extTotal').textContent = BRL.format(total);
+    $('extCount').textContent = `${marc.length} de ${extPreview.novas.length} entradas marcadas`;
+  }
   if (e.target.name === 'kTipo') {
     const fixa = e.target.value === 'fixa';
     $('sheet').querySelectorAll('.only-avulsa').forEach(el => { el.hidden = fixa; });
@@ -649,6 +666,90 @@ function removeConta(id, grupoTodo) {
     ? data.contas.filter(x => !(x.grupo === c.grupo && !x.pago && x.vencimento >= c.vencimento))
     : data.contas.filter(x => x.id !== id);
   closeSheet(); commit(); toast(grupoTodo ? 'Parcelas excluídas' : 'Conta excluída');
+}
+
+// ---------------------------------------------------------------- extrato do banco (só o mês atual)
+const EXT_ERROS = {
+  pdf: ['Esse arquivo é PDF', 'O PDF muda de banco para banco e o app poderia somar errado. No app ou site do banco, exporte o extrato em <b>OFX</b> (de preferência) ou <b>CSV/planilha</b> e importe esse arquivo.'],
+  excel: ['Esse arquivo é do Excel', 'Exporte o extrato em <b>OFX</b> no app do banco. Se só tiver Excel, abra a planilha e salve como <b>CSV</b>.'],
+  cartao: ['Essa é a fatura do cartão', 'Para puxar o que você recebeu, importe o extrato da <b>conta</b>, não a fatura do cartão de crédito.'],
+  vazio: ['Não achei lançamentos nesse arquivo', 'Confira se é o extrato da conta e exporte de novo em <b>OFX</b> ou <b>CSV</b>.'],
+  formato: ['Não consegui ler esse arquivo', 'Exporte o extrato da conta em <b>OFX</b> (de preferência) ou <b>CSV</b> no app ou site do banco.'],
+};
+let extPreview = null;
+function avisoExtrato(titulo, html) {
+  openSheet({ title: 'Importar extrato', readOnly: true,
+    body: `<div class="panel"><h2>${esc(titulo)}</h2><p class="note">${html}</p></div>
+      <p class="note">Como fazer: no app ou site do banco, abra o <b>Extrato</b>, toque em exportar/compartilhar e escolha <b>OFX</b> ou <b>CSV</b>. Salve no app Arquivos e depois toque em “Importar extrato” aqui.</p>
+      <button type="button" class="btn primary block" data-act="importExtrato">Escolher outro arquivo</button>` });
+}
+$('extratoFile').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const mes = thisMonth(); // só o mês atual
+  try {
+    const st = parseStatement(decodeBytes(await file.arrayBuffer()));
+    const r = entradasDoMes(st.itens, mes);
+    // já importadas ou já desmarcadas por você numa importação anterior
+    const ja = new Set([...data.lancamentos.filter(t => t.ref).map(t => t.ref), ...((data.extratos[mes] && data.extratos[mes].ignorados) || [])]);
+    const novas = r.entradas.filter(x => !ja.has(x.ref));
+    const repetidas = r.entradas.length - novas.length;
+    if (!novas.length) {
+      avisoExtrato(repetidas ? 'Essas entradas já foram importadas' : `Nenhuma entrada de ${monthName(mes)} nesse extrato`,
+        repetidas ? `As ${repetidas} entradas de ${esc(monthName(mes))} desse arquivo já foram conferidas antes (importadas ou desmarcadas por você).`
+          : `O arquivo tem ${st.itens.length} lançamentos, mas nenhum dinheiro recebido em ${esc(monthName(mes))}. Confira se o período do extrato inclui este mês.`);
+      return;
+    }
+    extPreview = { st, novas, mes };
+    openExtratoPreview(r, repetidas);
+  } catch (err) {
+    if (err instanceof ExtratoError) { const [t, h] = EXT_ERROS[err.message] || EXT_ERROS.formato; avisoExtrato(t, h); }
+    else { console.error(err); avisoExtrato(...EXT_ERROS.formato); }
+  }
+});
+function extTotal() {
+  const marc = [...$('sheet').querySelectorAll('input[name="ext"]:checked')].map(i => extPreview.novas[Number(i.value)]);
+  return { marc, total: marc.reduce((s, x) => s + x.valor, 0) };
+}
+function openExtratoPreview(r, repetidas) {
+  const { st, novas, mes } = extPreview;
+  const fmt = v => BRL.format(v); // valores reais aqui, para você conferir
+  const total0 = novas.filter(x => x.marcado).reduce((s, x) => s + x.valor, 0);
+  const itens = novas.map((x, i) => `<label class="ext-item"><input type="checkbox" name="ext" value="${i}" ${x.marcado ? 'checked' : ''}>
+      <span class="ext-txt"><b>${esc(x.descricao)}</b><small>${esc(x.data.slice(8, 10) + '/' + x.data.slice(5, 7))} · ${esc(x.categoria)}${x.motivo ? ` · <span class="warn-txt">${esc(x.motivo)}</span>` : ''}</small></span>
+      <span class="num pos">${esc(fmt(x.valor))}</span></label>`).join('');
+  const ign = [r.saidas ? `${r.saidas} saída(s)` : '', r.outrosMeses ? `${r.outrosMeses} lançamento(s) de outros meses` : '', repetidas ? `${repetidas} entrada(s) já conferida(s) antes` : ''].filter(Boolean).join(', ');
+  openSheet({
+    title: 'Entradas do extrato',
+    submitLabel: 'Usar estas entradas',
+    headLabel: 'Usar',
+    body: `<div class="kpi ext-hero"><span class="label">Recebido em ${esc(monthName(mes))}${st.banco ? ' · ' + esc(st.banco) : ''}</span>
+        <span class="v num pos" id="extTotal">${esc(fmt(total0))}</span><small id="extCount">${novas.filter(x => x.marcado).length} de ${novas.length} entradas marcadas</small></div>
+      <p class="note">Desmarque o que não é dinheiro novo, como transferência entre suas contas ou resgate de investimento.</p>
+      <div class="panel flush ext-list">${itens}</div>
+      ${data.renda > 0 ? `<label class="ext-item ext-renda"><input type="checkbox" id="extSemRenda" checked><span class="ext-txt"><b>O salário já está neste extrato</b><small>Não somar a renda fixa de ${esc(fmt(data.renda))} em ${esc(monthName(mes))}, para não contar duas vezes.</small></span></label>` : ''}
+      ${ign ? `<p class="note">Ignorados: ${esc(ign)}.</p>` : ''}`,
+    onSubmit() {
+      const { marc, total } = extTotal();
+      if (!marc.length) { toast('Marque pelo menos uma entrada.'); return false; }
+      marc.forEach(x => data.lancamentos.push({ id: uid(), tipo: 'receita', descricao: x.descricao.slice(0, 120), valor: x.valor, data: x.data, categoria: x.categoria, origem: 'extrato', ref: x.ref }));
+      const prev = data.extratos[mes];
+      const marcRefs = new Set(marc.map(x => x.ref));
+      const ignorados = [...((prev && prev.ignorados) || []), ...novas.filter(x => !marcRefs.has(x.ref)).map(x => x.ref)].slice(-500);
+      data.extratos[mes] = { banco: st.banco || (prev && prev.banco) || '', em: new Date().toISOString(), semRenda: $('extSemRenda') ? $('extSemRenda').checked : !!(prev && prev.semRenda), ignorados };
+      extPreview = null;
+      if (ui.month !== mes) ui.month = mes;
+      commit(); toast(`${fmt(total)} recebidos em ${monthName(mes)}`);
+    },
+  });
+}
+function undoExtrato() {
+  const mes = thisMonth();
+  const n = data.lancamentos.filter(t => t.origem === 'extrato' && t.data.slice(0, 7) === mes).length;
+  data.lancamentos = data.lancamentos.filter(t => !(t.origem === 'extrato' && t.data.slice(0, 7) === mes));
+  delete data.extratos[mes];
+  commit(); toast(`Importação desfeita (${n} entrada${n === 1 ? '' : 's'} removida${n === 1 ? '' : 's'})`);
 }
 
 // ---------------------------------------------------------------- lembretes (notificações no iPhone)
@@ -926,7 +1027,7 @@ function planilha() {
   for (let m = inicio(); m <= fim; m = shiftMonth(m, 1)) meses.push(m);
   const resumo = meses.map(m => { const c = calc(m); return [monthName(m, 'header'), c.entradas, c.fixTotal, c.varTotal, c.sobra, c.entradas > 0 ? c.sobra / c.entradas : null]; });
   const lanc = data.lancamentos.slice().sort((a, b) => a.data.localeCompare(b.data))
-    .map(t => [excelDate(t.data), t.tipo === 'despesa' ? 'Despesa' : 'Receita', t.descricao, t.categoria, t.tipo === 'despesa' ? -t.valor : t.valor]);
+    .map(t => [excelDate(t.data), t.tipo === 'despesa' ? 'Despesa' : 'Receita', t.descricao, t.categoria, t.tipo === 'despesa' ? -t.valor : t.valor, t.origem === 'extrato' ? 'Extrato do banco' : 'Digitado']);
   const fixos = data.fixos.slice().sort((a, b) => a.nome.localeCompare(b.nome))
     .map(f => [f.nome, f.categoria, f.dia, f.valor, f.desde ? monthName(f.desde, 'header') : '', f.ate ? monthName(f.ate, 'header') : 'ativo']);
   const hoje = todayISO();
@@ -935,7 +1036,7 @@ function planilha() {
   const metas = data.metas.map(g => [g.nome, g.alvo, g.guardado, Math.max(0, g.alvo - g.guardado), g.alvo ? Math.min(g.guardado / g.alvo, 1) : 0, g.prazo ? monthName(g.prazo, 'header') : 'sem prazo']);
   return [
     { name: 'Resumo mensal', cols: [{ h: 'Mês', w: 12 }, { h: 'Entradas', t: 'money' }, { h: 'Contas', t: 'money' }, { h: 'Gastos variáveis', t: 'money', w: 16 }, { h: 'Sobra', t: 'money' }, { h: 'Economia', t: 'pct', w: 11 }], rows: resumo },
-    { name: 'Lançamentos', cols: [{ h: 'Data', t: 'date', w: 12 }, { h: 'Tipo', w: 10 }, { h: 'Descrição', w: 30 }, { h: 'Categoria', w: 16 }, { h: 'Valor', t: 'money' }], rows: lanc },
+    { name: 'Lançamentos', cols: [{ h: 'Data', t: 'date', w: 12 }, { h: 'Tipo', w: 10 }, { h: 'Descrição', w: 30 }, { h: 'Categoria', w: 16 }, { h: 'Valor', t: 'money' }, { h: 'Origem', w: 16 }], rows: lanc },
     { name: 'Contas avulsas', cols: [{ h: 'Conta', w: 28 }, { h: 'Categoria', w: 16 }, { h: 'Vencimento', t: 'date', w: 12 }, { h: 'Valor', t: 'money' }, { h: 'Situação', w: 11 }], rows: avulsas },
     { name: 'Contas fixas', cols: [{ h: 'Nome', w: 26 }, { h: 'Categoria', w: 16 }, { h: 'Vence dia', t: 'int', w: 10 }, { h: 'Valor', t: 'money' }, { h: 'Desde', w: 12 }, { h: 'Até', w: 12 }], rows: fixos },
     { name: 'Metas', cols: [{ h: 'Meta', w: 26 }, { h: 'Alvo', t: 'money' }, { h: 'Guardado', t: 'money' }, { h: 'Falta', t: 'money' }, { h: 'Progresso', t: 'pct', w: 11 }, { h: 'Prazo', w: 12 }], rows: metas },
@@ -1099,6 +1200,8 @@ document.addEventListener('click', e => {
     case 'delConta': if (confirmTap(b, 'Toque de novo para excluir')) removeConta(id, false); break;
     case 'delContaGrupo': if (confirmTap(b, 'Toque de novo para excluir')) removeConta(id, true); break;
     case 'enableReminders': toggleReminders(); break;
+    case 'importExtrato': closeSheet(); $('extratoFile').click(); break;
+    case 'undoExtrato': if (confirmTap(b, 'Toque de novo para desfazer')) undoExtrato(); break;
     case 'testReminder': testReminder(); break;
     case 'delFix': if (confirmTap(b, 'Toque de novo para remover')) removeFix(id); break;
     case 'editTx': openTx(data.lancamentos.find(t => t.id === id)); break;

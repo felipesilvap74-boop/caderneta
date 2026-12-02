@@ -75,6 +75,9 @@
 
   <!-- LANÇAMENTOS -->
   <section class="view" id="view-lancamentos" hidden>
+    <button class="btn block import-btn" data-act="importExtrato">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>Importar extrato do banco
+    </button>
     <div class="filters" id="txFilters"></div>
     <div class="panel flush"><div class="rows" id="txList"></div></div>
   </section>
@@ -96,6 +99,17 @@
         <button class="btn primary" type="submit">Salvar renda</button>
       </form>
       <p class="note">Vale para todos os meses. Bônus e freelas você lança como “Receita” em Lançamentos.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Extrato do banco</h2>
+      <p class="note" id="extInfo">Importe o extrato da conta (OFX ou CSV) e o app soma o que você recebeu no mês atual.</p>
+      <div class="btn-row">
+        <button class="btn primary" data-act="importExtrato">Importar extrato</button>
+        <button class="btn danger" data-act="undoExtrato" id="extUndo" hidden>Desfazer importação</button>
+      </div>
+      <p class="note">No app ou site do banco: Extrato → exportar → <b>OFX</b> (ou CSV/planilha). Só as entradas do mês atual são usadas. PDF não é aceito.</p>
+      <input type="file" id="extratoFile" hidden>
     </div>
 
     <div class="panel">

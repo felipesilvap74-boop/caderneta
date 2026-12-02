@@ -226,3 +226,18 @@ table.rep tfoot td{font-weight:700}
 .row.is-paid .name b{color:var(--muted)}
 .row.is-paid .amount{color:var(--muted)}
 #remOpts{padding-top:4px}
+
+/* importar extrato */
+.import-btn{display:flex;align-items:center;justify-content:center;gap:8px}
+.import-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ext-hero .v{font-size:1.7rem}
+.ext-list{padding:0 16px}
+.ext-item{display:flex;flex-direction:row;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);color:var(--ink);font-size:.95rem;font-weight:400;cursor:pointer}
+.ext-list .ext-item:first-child{border-top:0}
+.ext-item input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;padding:0;-webkit-appearance:auto;appearance:auto;accent-color:var(--accent)}
+.ext-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ext-txt b{font-weight:600;overflow-wrap:anywhere}
+.ext-txt small{color:var(--muted);font-size:.8rem}
+.ext-renda{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.warn-txt{color:var(--warn)}
+.ext-item .num{white-space:nowrap}
