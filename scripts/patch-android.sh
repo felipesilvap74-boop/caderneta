@@ -25,7 +25,10 @@ sed -i 's#<color name="ic_launcher_background">[^<]*</color>#<color name="ic_lau
 grep -q windowSplashScreenBackground "$RES/values/styles.xml" || \
   sed -i 's#<item name="android:background">@drawable/splash</item>#<item name="android:background">@drawable/splash</item>\n        <item name="windowSplashScreenBackground">\#0A5A42</item>#' "$RES/values/styles.xml"
 
-# tela até as bordas: o app desenha atrás da barra de status e da barra de navegação
+# tela até as bordas: o app desenha atrás da barra de status e da barra de navegação.
+# Tem que ser DEPOIS de super.onCreate: é lá que o Capacitor troca o tema de abertura (que tem barra de
+# título e a imagem da tela de abertura como fundo) pelo tema do app. Antes disso, a janela seria montada
+# com o tema de abertura e apareceria uma barra "Caderneta" no topo.
 MAIN=$(find android/app/src/main/java -name MainActivity.java | head -1)
 PKG=$(grep -m1 '^package ' "$MAIN")
 cat > "$MAIN" <<JAVA
@@ -38,8 +41,8 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
     }
 }
 JAVA
