@@ -4,8 +4,10 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { BiometricAuth, BiometryType } from '@aparajita/capacitor-biometric-auth';
 import { buildXlsx, excelDate } from './xlsx.js';
+import { buildReminders } from './reminders.js';
 
 // ---------------------------------------------------------------- constantes
 const KEY = 'caderneta_v1';
@@ -13,7 +15,8 @@ const DEFAULT_CATS = [['Moradia', 'c1'], ['Contas', 'c2'], ['Alimentação', 'c3
 const COLORS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10', 'c11', 'c12'];
 const FALLBACK_CAT = 'Outros';
 const INCOME_CATS = ['Salário', 'Freela', 'Investimentos', 'Outros'];
-const TABS = { resumo: 'Resumo', fixos: 'Gastos fixos', lancamentos: 'Lançamentos', metas: 'Metas', ajustes: 'Ajustes' };
+const TABS = { resumo: 'Resumo', contas: 'Contas', lancamentos: 'Lançamentos', metas: 'Metas', ajustes: 'Ajustes' };
+const REM_DIAS = [0, 1, 2, 3, 5, 7];
 const BACKUP_DIAS = 30;
 const LOCK_GRACE_MS = 30000; // volta em menos de 30 s não pede Face ID de novo
 const isNative = Capacitor.isNativePlatform();
@@ -52,9 +55,10 @@ const daysInMonth = m => { const [y, mo] = m.split('-').map(Number); return new 
 
 // ---------------------------------------------------------------- dados
 const defaultCats = () => DEFAULT_CATS.map(([nome, cor]) => ({ nome, cor }));
+const defaultPrefs = () => ({ ocultar: false, bio: false, tema: 'auto', lembretes: { on: false, dias: 1, hora: '09:00' } });
 const empty = () => ({
-  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, lancamentos: [], metas: [],
-  categorias: defaultCats(), prefs: { ocultar: false, bio: false, tema: 'auto' }, ultimoBackup: null,
+  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, contas: [], lancamentos: [], metas: [],
+  categorias: defaultCats(), prefs: defaultPrefs(), ultimoBackup: null,
 });
 const num = v => (isFinite(Number(v)) ? Number(v) : 0);
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -64,6 +68,11 @@ function normalize(d) {
   const fixos = (Array.isArray(d.fixos) ? d.fixos : []).filter(isObj).map(f => ({
     id: str(f.id) || uid(), nome: str(f.nome), valor: num(f.valor), dia: f.dia ? num(f.dia) : null,
     categoria: str(f.categoria) || FALLBACK_CAT, desde: str(f.desde) || null, ate: str(f.ate) || null,
+  }));
+  // contas avulsas (boletos, IPVA, parcelas): vencem numa data e são pagas uma vez
+  const contas = (Array.isArray(d.contas) ? d.contas : []).filter(isObj).filter(c => /^\d{4}-\d{2}-\d{2}$/.test(c.vencimento)).map(c => ({
+    id: str(c.id) || uid(), nome: str(c.nome), valor: num(c.valor), vencimento: c.vencimento,
+    categoria: str(c.categoria) || FALLBACK_CAT, pago: !!c.pago, grupo: str(c.grupo) || null,
   }));
   const lancamentos = (Array.isArray(d.lancamentos) ? d.lancamentos : []).filter(isObj).map(t => ({
     id: str(t.id) || uid(), tipo: t.tipo === 'receita' ? 'receita' : 'despesa', descricao: str(t.descricao),
@@ -78,6 +87,7 @@ function normalize(d) {
   const ensure = nome => { if (!seen.has(nome.toLowerCase())) { seen.add(nome.toLowerCase()); categorias.push({ nome, cor: 'c10' }); } };
   ensure(FALLBACK_CAT);
   fixos.forEach(f => ensure(f.categoria));
+  contas.forEach(c => ensure(c.categoria));
   lancamentos.filter(t => t.tipo === 'despesa').forEach(t => ensure(t.categoria));
   return {
     versao: 1,
@@ -85,17 +95,24 @@ function normalize(d) {
     limites: isObj(d.limites) ? Object.fromEntries(Object.entries(d.limites).map(([k, v]) => [k, num(v)]).filter(e => e[1] > 0)) : {},
     fixos,
     pagos: isObj(d.pagos) ? Object.fromEntries(Object.entries(d.pagos).filter(e => isObj(e[1]))) : {},
+    contas,
     lancamentos,
     metas: (Array.isArray(d.metas) ? d.metas : []).filter(isObj).map(g => ({
       id: str(g.id) || uid(), nome: str(g.nome), alvo: num(g.alvo), guardado: Math.max(0, num(g.guardado)),
       prazo: /^\d{4}-\d{2}$/.test(g.prazo) ? g.prazo : null,
     })),
     categorias,
-    prefs: {
-      ocultar: !!(isObj(d.prefs) && d.prefs.ocultar), bio: !!(isObj(d.prefs) && d.prefs.bio),
-      tema: isObj(d.prefs) && ['claro', 'escuro'].includes(d.prefs.tema) ? d.prefs.tema : 'auto',
-    },
+    prefs: normPrefs(isObj(d.prefs) ? d.prefs : {}),
     ultimoBackup: str(d.ultimoBackup) || null,
+  };
+}
+
+function normPrefs(p) {
+  const L = isObj(p.lembretes) ? p.lembretes : {};
+  return {
+    ocultar: !!p.ocultar, bio: !!p.bio,
+    tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : 'auto',
+    lembretes: { on: !!L.on, dias: REM_DIAS.includes(L.dias) ? L.dias : 1, hora: /^\d{2}:\d{2}$/.test(L.hora) ? L.hora : '09:00' },
   };
 }
 
@@ -119,8 +136,9 @@ function commit() {
   saveChain = saveChain
     .then(() => Preferences.set({ key: KEY, value: snapshot }))
     .catch(e => { console.error(e); toast('Não foi possível salvar no aparelho.'); });
+  scheduleSoon();
 }
-const hasData = () => data.fixos.length || data.lancamentos.length || data.metas.length || data.renda > 0;
+const hasData = () => data.fixos.length || data.contas.length || data.lancamentos.length || data.metas.length || data.renda > 0;
 
 // ---------------------------------------------------------------- cálculos
 function fixosDoMes(m) {
@@ -129,22 +147,40 @@ function fixosDoMes(m) {
     .sort((a, b) => (a.dia || 99) - (b.dia || 99) || a.nome.localeCompare(b.nome));
 }
 const txDoMes = m => data.lancamentos.filter(t => t.data.slice(0, 7) === m);
-function calc(m) {
-  const fixos = fixosDoMes(m);
+const dueDate = (m, dia) => (dia ? `${m}-${pad(Math.min(dia, daysInMonth(m)))}` : null);
+function contasDoMes(m) {
   const pagos = data.pagos[m] || {};
-  const fixTotal = fixos.reduce((s, f) => s + f.valor, 0);
-  const pagosList = fixos.filter(f => pagos[f.id]);
-  const fixPago = pagosList.reduce((s, f) => s + f.valor, 0);
+  const fixas = fixosDoMes(m).map(f => ({ kind: 'fixa', id: f.id, nome: f.nome, valor: f.valor, categoria: f.categoria, due: dueDate(m, f.dia), pago: !!pagos[f.id] }));
+  const avulsas = data.contas.filter(c => c.vencimento.slice(0, 7) === m).map(avulsaItem);
+  return [...fixas, ...avulsas].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.nome.localeCompare(b.nome));
+}
+const avulsaItem = c => ({ kind: 'avulsa', id: c.id, nome: c.nome, valor: c.valor, categoria: c.categoria, due: c.vencimento, pago: c.pago, grupo: c.grupo });
+// contas avulsas de meses anteriores que ainda não foram pagas (aparecem como atrasadas no mês atual)
+const atrasadasAntigas = m => (m !== thisMonth() ? [] : data.contas.filter(c => !c.pago && c.vencimento < m + '-01').map(avulsaItem));
+function dayDiff(iso) {
+  const [y, mo, d] = iso.split('-').map(Number); const t = new Date();
+  return Math.round((Date.UTC(y, mo - 1, d) - Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+}
+function addMonthsISO(iso, k) {
+  const m = shiftMonth(iso.slice(0, 7), k);
+  return `${m}-${pad(Math.min(Number(iso.slice(8, 10)), daysInMonth(m)))}`;
+}
+function calc(m) {
+  const contas = contasDoMes(m);
+  const pagos = data.pagos[m] || {};
+  const fixTotal = contas.reduce((s, b) => s + b.valor, 0);
+  const pagosList = contas.filter(b => b.pago);
+  const fixPago = pagosList.reduce((s, b) => s + b.valor, 0);
   const tx = txDoMes(m);
   const desp = tx.filter(t => t.tipo === 'despesa');
   const varTotal = desp.reduce((s, t) => s + t.valor, 0);
   const recTotal = tx.filter(t => t.tipo === 'receita').reduce((s, t) => s + t.valor, 0);
   const entradas = data.renda + recTotal;
   const porCat = {};
-  fixos.forEach(f => { porCat[f.categoria] = (porCat[f.categoria] || 0) + f.valor; });
+  contas.forEach(b => { porCat[b.categoria] = (porCat[b.categoria] || 0) + b.valor; });
   desp.forEach(t => { porCat[t.categoria] = (porCat[t.categoria] || 0) + t.valor; });
   const gastos = fixTotal + varTotal;
-  return { fixos, pagos, fixTotal, fixPago, pagosN: pagosList.length, varTotal, recTotal, entradas, despN: desp.length, desp, porCat, gastos, sobra: entradas - gastos };
+  return { contas, pagos, fixTotal, fixPago, pagosN: pagosList.length, varTotal, recTotal, entradas, despN: desp.length, desp, porCat, gastos, sobra: entradas - gastos };
 }
 function sugestao(g) {
   const falta = Math.max(0, g.alvo - g.guardado);
@@ -153,7 +189,7 @@ function sugestao(g) {
   return n > 0 ? falta / n : falta;
 }
 // primeiro mês com registros: a renda não conta para meses antes de você começar a usar o app
-const inicio = () => [thisMonth(), ...data.fixos.map(f => f.desde).filter(Boolean), ...data.lancamentos.map(t => t.data.slice(0, 7))].sort()[0];
+const inicio = () => [thisMonth(), ...data.fixos.map(f => f.desde).filter(Boolean), ...data.contas.map(c => c.vencimento.slice(0, 7)), ...data.lancamentos.map(t => t.data.slice(0, 7))].sort()[0];
 function mesesAntes(m, n) { const ini = inicio(); const out = []; for (let i = 1; i <= n; i++) { const x = shiftMonth(m, -i); if (x >= ini) out.push(x); } return out; }
 function delta(cur, prev) {
   if (!prev && !cur) return { cls: 'flat', txt: '—' };
@@ -182,7 +218,7 @@ function render() {
   const c = calc(ui.month);
   renderSummary(c);
   if (ui.tab === 'resumo') { renderNudge(); renderDonut(c); renderCompare(c); renderLimits(c); renderUpcoming(c); renderHistory(); }
-  if (ui.tab === 'fixos') renderFixos(c);
+  if (ui.tab === 'contas') renderContas(c);
   if (ui.tab === 'lancamentos') renderTx();
   if (ui.tab === 'metas') renderGoals();
   if (ui.tab === 'ajustes') renderSettings();
@@ -192,7 +228,7 @@ function renderSummary(c) {
   $('sumIn').textContent = money(c.entradas);
   $('sumInSub').textContent = c.recTotal ? `+ ${money(c.recTotal)} extras` : data.renda ? 'renda mensal' : 'defina em Ajustes';
   $('sumFix').textContent = money(c.fixTotal);
-  $('sumFixSub').textContent = `${c.pagosN} de ${c.fixos.length} pagos`;
+  $('sumFixSub').textContent = `${c.pagosN} de ${c.contas.length} pagas`;
   $('sumVar').textContent = money(c.varTotal);
   $('sumVarSub').textContent = `${c.despN} ${c.despN === 1 ? 'despesa' : 'despesas'}`;
   const left = $('sumLeft');
@@ -202,7 +238,7 @@ function renderSummary(c) {
   $('sumLeftSub').textContent = metaMensal ? `metas: ${money(metaMensal)}/mês` : 'entradas − gastos';
 
   const base = Math.max(c.entradas, c.gastos, 1);
-  const parts = [['Fixos', c.fixTotal, 'var(--c2)'], ['Variáveis', c.varTotal, 'var(--c3)'], ['Sobra', Math.max(0, c.sobra), 'var(--accent)']];
+  const parts = [['Contas', c.fixTotal, 'var(--c2)'], ['Variáveis', c.varTotal, 'var(--c3)'], ['Sobra', Math.max(0, c.sobra), 'var(--accent)']];
   $('alloc').innerHTML = parts.map(p => `<i style="width:${(p[1] / base * 100).toFixed(2)}%;background:${p[2]}"></i>`).join('');
   $('allocLegend').innerHTML = parts.map(p => `<span><span class="dot" style="background:${p[2]}"></span>${esc(p[0])} <span class="num">${Math.round(p[1] / base * 100)}%</span></span>`).join('')
     + (c.sobra < 0 ? `<span class="neg">Gastos passam das entradas em ${esc(money(-c.sobra))}</span>` : '');
@@ -257,29 +293,76 @@ function renderLimits(c) {
   }).join('');
 }
 
-function isLate(f, pagos) {
-  const now = new Date();
-  return ui.month === thisMonth() && f.dia && f.dia < now.getDate() && !pagos[f.id];
+function dueText(b) {
+  if (!b.due) return 'sem dia de vencimento';
+  const dm = b.due.slice(8, 10) + '/' + b.due.slice(5, 7);
+  if (b.pago) return `venc. ${dm}`;
+  const n = dayDiff(b.due);
+  if (n < -1) return `venceu há ${-n} dias (${dm})`;
+  if (n === -1) return `venceu ontem (${dm})`;
+  if (n === 0) return 'vence hoje';
+  if (n === 1) return 'vence amanhã';
+  if (n <= 31) return `vence em ${n} dias (${dm})`;
+  return `vence ${dm}`;
 }
-function fixRow(f, pagos) {
-  const on = !!pagos[f.id];
-  const tag = on ? ' <span class="chip">pago</span>' : isLate(f, pagos) ? ' <span class="chip late">atrasado</span>' : '';
-  return `<div class="row tappable" data-act="editFix" data-id="${esc(f.id)}">
-    <button class="check ${on ? 'on' : ''}" data-act="togglePago" data-id="${esc(f.id)}" aria-pressed="${on}" aria-label="Marcar ${esc(f.nome)} como pago">${on ? '✓' : ''}</button>
-    <button class="name" data-act="editFix" data-id="${esc(f.id)}"><b>${esc(f.nome)}</b><small>${f.dia ? `dia ${esc(f.dia)} · ` : ''}${esc(f.categoria)}</small>${tag}</button>
-    <div class="amount num">${esc(money(f.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
+function contaRow(b) {
+  const n = b.due && !b.pago ? dayDiff(b.due) : null;
+  const tag = b.pago ? ' <span class="chip">paga</span>'
+    : n !== null && n < 0 ? ' <span class="chip late">atrasada</span>'
+    : n === 0 ? ' <span class="chip soon">hoje</span>' : n === 1 ? ' <span class="chip soon">amanhã</span>' : '';
+  const edit = b.kind === 'fixa' ? 'editFix' : 'editConta';
+  return `<div class="row tappable${b.pago ? ' is-paid' : ''}" data-act="${edit}" data-id="${esc(b.id)}">
+    <button class="check ${b.pago ? 'on' : ''}" data-act="togglePago" data-kind="${b.kind}" data-id="${esc(b.id)}" aria-pressed="${b.pago}" aria-label="Marcar ${esc(b.nome)} como paga">${b.pago ? '✓' : ''}</button>
+    <button class="name" data-act="${edit}" data-id="${esc(b.id)}"><b>${esc(b.nome)}</b><small>${esc(dueText(b))} · ${esc(b.categoria)}${b.kind === 'fixa' ? ' · ↻ todo mês' : ''}</small>${tag}</button>
+    <div class="amount num">${esc(money(b.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
 }
 function renderUpcoming(c) {
-  const pend = c.fixos.filter(f => !c.pagos[f.id]).slice(0, 4);
-  if (!c.fixos.length) { $('upcoming').innerHTML = `<div class="empty"><b>Nenhum gasto fixo</b>Cadastre aluguel, contas e assinaturas na aba Fixos.</div>`; return; }
-  if (!pend.length) { $('upcoming').innerHTML = `<div class="empty"><b>Tudo pago neste mês</b>Nenhuma conta fixa pendente.</div>`; return; }
-  $('upcoming').innerHTML = pend.map(f => fixRow(f, c.pagos)).join('');
+  const all = [...atrasadasAntigas(ui.month), ...c.contas];
+  const pend = all.filter(b => !b.pago).slice(0, 4);
+  if (!all.length) { $('upcoming').innerHTML = `<div class="empty"><b>Nenhuma conta</b>Cadastre aluguel, boletos e assinaturas na aba Contas.</div>`; return; }
+  if (!pend.length) { $('upcoming').innerHTML = `<div class="empty"><b>Tudo pago neste mês</b>Nenhuma conta pendente.</div>`; return; }
+  $('upcoming').innerHTML = pend.map(contaRow).join('');
 }
-function renderFixos(c) {
-  const falta = c.fixTotal - c.fixPago;
-  const head = c.fixos.length ? `<div class="row" style="min-height:0"><div class="name"><small>Total ${esc(money(c.fixTotal))} · falta pagar <b style="display:inline" class="num">${esc(money(falta))}</b></small></div></div>` : '';
-  $('fixList').innerHTML = c.fixos.length ? head + c.fixos.map(f => fixRow(f, c.pagos)).join('')
-    : `<div class="empty"><b>Nenhum gasto fixo neste mês</b>Toque em + para cadastrar aluguel, luz, internet, academia…</div>`;
+function renderContas(c) {
+  const m = ui.month, cur = m === thisMonth(), past = m < thisMonth();
+  const all = [...atrasadasAntigas(m), ...c.contas];
+  const pend = all.filter(b => !b.pago), pagas = all.filter(b => b.pago);
+  const sum = l => l.reduce((s, b) => s + b.valor, 0);
+  const tile = (t, list, sub, cls = '') => `<div class="kpi"><span class="label">${esc(t)}</span><span class="v num ${cls}">${esc(money(sum(list)))}</span><small>${esc(sub)}</small></div>`;
+  const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+  let groups;
+  if (cur) {
+    const g = { atr: [], hoje: [], sem: [], depois: [], sd: [] };
+    pend.forEach(b => {
+      if (!b.due) return g.sd.push(b);
+      const n = dayDiff(b.due);
+      (n < 0 ? g.atr : n === 0 ? g.hoje : n <= 7 ? g.sem : g.depois).push(b);
+    });
+    groups = [['Atrasadas', g.atr, 'bad'], ['Vencem hoje', g.hoje, 'warn'], ['Próximos 7 dias', g.sem, ''], ['Mais para frente', g.depois, ''], ['Sem dia de vencimento', g.sd, '']];
+    const prox = [...g.hoje, ...g.sem];
+    $('contasSummary').innerHTML = tile('Atrasadas', g.atr, plural(g.atr.length, 'conta', 'contas'), g.atr.length ? 'neg' : '')
+      + tile('Próximos 7 dias', prox, plural(prox.length, 'conta', 'contas'))
+      + tile('Falta pagar', pend, `no mês, ${plural(pend.length, 'conta', 'contas')}`)
+      + tile('Já pago', pagas, plural(pagas.length, 'conta', 'contas'), 'pos');
+  } else {
+    groups = [[past ? 'Não pagas' : 'A pagar', pend, past ? 'bad' : '']];
+    $('contasSummary').innerHTML = tile('Total do mês', all, plural(all.length, 'conta', 'contas'))
+      + tile(past ? 'Não pagas' : 'A pagar', pend, plural(pend.length, 'conta', 'contas'), past && pend.length ? 'neg' : '')
+      + tile('Pagas', pagas, plural(pagas.length, 'conta', 'contas'), 'pos');
+  }
+  groups.push(['Pagas', pagas, 'ok']);
+  renderRemindNudge(all.length);
+  if (!all.length) {
+    $('contasList').innerHTML = `<div class="panel empty"><b>Nenhuma conta em ${esc(monthName(m))}</b>Toque em + para cadastrar uma conta que vence uma vez (boleto, IPVA, parcela) ou todo mês (aluguel, luz, internet).</div>`;
+    return;
+  }
+  $('contasList').innerHTML = groups.filter(g => g[1].length).map(([t, list, tone]) =>
+    `<div class="group"><div class="group-head ${tone}"><span>${esc(t)}</span><span class="num">${list.length} · ${esc(money(sum(list)))}</span></div><div class="panel flush"><div class="rows">${list.map(contaRow).join('')}</div></div></div>`).join('');
+}
+function renderRemindNudge(n) {
+  const el = $('remindNudge');
+  if (!isNative || data.prefs.lembretes.on || !n) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="nudge"><span>Quer um aviso no iPhone antes de cada conta vencer?</span><button class="btn small primary" data-act="enableReminders">Ativar lembretes</button></div>';
 }
 
 function renderTx() {
@@ -356,6 +439,16 @@ function renderSettings() {
     : data.prefs.bio ? `O app pede o ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
     : `Pede o ${label} (ou o código do iPhone) para abrir o app.`;
   $('hideSwitch').setAttribute('aria-checked', String(hidden));
+  const L = data.prefs.lembretes;
+  $('remSwitch').setAttribute('aria-checked', String(L.on));
+  $('remSwitch').disabled = !isNative;
+  $('remDias').value = String(L.dias);
+  if (document.activeElement !== $('remHora')) $('remHora').value = L.hora;
+  $('remOpts').hidden = !L.on; $('remTest').hidden = !isNative;
+  $('remNote').textContent = !isNative ? 'Disponível no app do iPhone.'
+    : reminders.denied ? 'Notificações bloqueadas. Libere em Ajustes do iPhone → Caderneta → Notificações.'
+    : L.on ? (reminders.count === null ? 'Agendando…' : `${reminders.count} ${reminders.count === 1 ? 'aviso agendado' : 'avisos agendados'} para os próximos 3 meses.`)
+    : 'Notificação no iPhone para cada conta que ainda não foi paga.';
   document.querySelectorAll('#themeSeg input').forEach(r => { r.checked = r.value === data.prefs.tema; });
   $('catsInfo').textContent = `${data.categorias.length} categorias de despesa. Crie, renomeie e escolha a cor de cada uma.`;
   $('backupInfo').textContent = data.ultimoBackup
@@ -404,15 +497,15 @@ const val = id => ($(id) ? $(id).value : '');
 // ---------------------------------------------------------------- gastos fixos
 function openFix(f) {
   openSheet({
-    title: f ? 'Editar gasto fixo' : 'Novo gasto fixo',
-    submitLabel: f ? 'Salvar alterações' : 'Adicionar gasto fixo',
+    title: f ? 'Editar conta fixa' : 'Nova conta fixa',
+    submitLabel: f ? 'Salvar alterações' : 'Adicionar conta fixa',
     focus: f ? null : 'fNome',
     body: `<label for="fNome">Nome<input id="fNome" value="${esc(f ? f.nome : '')}" placeholder="Aluguel, internet…" autocomplete="off"></label>
       <div class="grid2"><label for="fValor">Valor (R$)<input id="fValor" inputmode="decimal" value="${esc(f ? fmtInput(f.valor) : '')}" placeholder="0,00"></label>
       <label for="fDia">Vence dia<input id="fDia" inputmode="numeric" value="${esc(f && f.dia ? f.dia : '')}" placeholder="10"></label></div>
       <label for="fCat">Categoria<select id="fCat">${options(catNames(), f ? f.categoria : catNames()[0])}</select></label>
-      ${f ? `<p class="note">Alterar o valor muda todos os meses em que este gasto aparece.</p>
-      <div class="danger-zone"><button type="button" class="btn danger" data-act="delFix" data-id="${esc(f.id)}">Remover gasto fixo</button>
+      ${f ? `<p class="note">Conta de todo mês. Alterar o valor muda todos os meses em que ela aparece.</p>
+      <div class="danger-zone"><button type="button" class="btn danger" data-act="delFix" data-id="${esc(f.id)}">Remover conta fixa</button>
       <p class="note" style="margin-top:8px">Ele deixa de aparecer a partir de ${esc(monthName(ui.month))}. Os meses anteriores continuam como estavam.</p></div>` : ''}`,
     onSubmit() {
       const nome = val('fNome').trim();
@@ -421,8 +514,8 @@ function openFix(f) {
       if (!nome) { toast('Dê um nome para o gasto.'); return false; }
       if (!(valor > 0)) { toast('Informe um valor maior que zero.'); return false; }
       const fields = { nome, valor, dia: dia >= 1 && dia <= 31 ? dia : null, categoria: val('fCat') };
-      if (f) { Object.assign(data.fixos.find(x => x.id === f.id), fields); toast('Gasto fixo atualizado'); }
-      else { data.fixos.push({ id: uid(), ...fields, desde: ui.month, ate: null }); toast('Gasto fixo adicionado'); }
+      if (f) { Object.assign(data.fixos.find(x => x.id === f.id), fields); toast('Conta fixa atualizada'); }
+      else { data.fixos.push({ id: uid(), ...fields, desde: ui.month, ate: null }); toast('Conta fixa adicionada'); }
       commit();
     },
   });
@@ -432,7 +525,7 @@ function removeFix(id) {
   if (!f) return;
   if (!f.desde || f.desde >= ui.month) data.fixos = data.fixos.filter(x => x.id !== id);
   else f.ate = shiftMonth(ui.month, -1);
-  closeSheet(); commit(); toast('Gasto fixo removido');
+  closeSheet(); commit(); toast('Conta fixa removida');
 }
 
 // ---------------------------------------------------------------- lançamentos
@@ -469,7 +562,144 @@ function openTx(t) {
   });
 }
 $('sheet').addEventListener('change', e => {
+  if (e.target.name === 'kTipo') {
+    const fixa = e.target.value === 'fixa';
+    $('sheet').querySelectorAll('.only-avulsa').forEach(el => { el.hidden = fixa; });
+    $('sheet').querySelectorAll('.only-fixa').forEach(el => { el.hidden = !fixa; });
+    $('kTipoNote').textContent = fixa ? 'Aluguel, luz, internet, academia: aparece em todos os meses a partir deste.' : 'Boleto, IPVA, conserto, compra parcelada no boleto…';
+    $('kNome').placeholder = fixa ? 'Aluguel, internet…' : 'IPVA, boleto da loja…';
+  }
   if (e.target.name === 'tTipo') { $('tCat').innerHTML = options(e.target.value === 'despesa' ? catNames() : INCOME_CATS); }
+});
+
+// ---------------------------------------------------------------- contas a vencer
+function openNovaConta() {
+  const defDue = ui.month === thisMonth() ? todayISO() : `${ui.month}-10`;
+  openSheet({
+    title: 'Nova conta',
+    submitLabel: 'Adicionar conta',
+    focus: 'kNome',
+    body: `<div class="seg" role="radiogroup" aria-label="Repetição">
+        <label><input type="radio" name="kTipo" value="avulsa" checked>Uma vez</label>
+        <label><input type="radio" name="kTipo" value="fixa">Todo mês</label></div>
+      <p class="note" id="kTipoNote">Boleto, IPVA, conserto, compra parcelada no boleto…</p>
+      <label for="kNome">Nome<input id="kNome" placeholder="IPVA, boleto da loja…" autocomplete="off"></label>
+      <div class="grid2"><label for="kValor">Valor (R$)<input id="kValor" inputmode="decimal" placeholder="0,00"></label>
+        <label for="kVenc" class="only-avulsa">Vencimento<input id="kVenc" type="date" value="${esc(defDue)}"></label>
+        <label for="kDia" class="only-fixa" hidden>Vence todo dia<input id="kDia" inputmode="numeric" placeholder="10"></label></div>
+      <div class="grid2"><label for="kCat">Categoria<select id="kCat">${options(catNames(), catNames().includes('Contas') ? 'Contas' : catNames()[0])}</select></label>
+        <label for="kParc" class="only-avulsa">Parcelas<input id="kParc" inputmode="numeric" value="1"></label></div>
+      <p class="note only-avulsa">Com mais de 1 parcela, cada uma vence no mesmo dia dos meses seguintes.</p>`,
+    onSubmit(form) {
+      const tipo = form.querySelector('input[name="kTipo"]:checked').value;
+      const nome = val('kNome').trim();
+      const valor = parseMoney(val('kValor'));
+      const categoria = val('kCat');
+      if (!nome) { toast('Dê um nome para a conta.'); return false; }
+      if (!(valor > 0)) { toast('Informe um valor maior que zero.'); return false; }
+      if (tipo === 'fixa') {
+        const dia = parseInt(val('kDia'), 10);
+        data.fixos.push({ id: uid(), nome, valor, dia: dia >= 1 && dia <= 31 ? dia : null, categoria, desde: ui.month, ate: null });
+        commit(); toast('Conta fixa adicionada'); return;
+      }
+      const venc = val('kVenc');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(venc)) { toast('Escolha a data de vencimento.'); return false; }
+      const n = Math.min(60, Math.max(1, parseInt(val('kParc'), 10) || 1));
+      const grupo = n > 1 ? uid() : null;
+      for (let i = 0; i < n; i++) {
+        data.contas.push({ id: uid() + i, nome: n > 1 ? `${nome} (${i + 1}/${n})` : nome, valor, vencimento: addMonthsISO(venc, i), categoria, pago: false, grupo });
+      }
+      commit();
+      const m = venc.slice(0, 7);
+      toast(n > 1 ? `${n} parcelas adicionadas` : m === ui.month ? 'Conta adicionada' : `Conta adicionada em ${monthName(m)}`);
+    },
+  });
+}
+function openConta(c) {
+  if (!c) return;
+  const futuras = c.grupo ? data.contas.filter(x => x.grupo === c.grupo && !x.pago && x.vencimento >= c.vencimento).length : 0;
+  openSheet({
+    title: 'Editar conta',
+    submitLabel: 'Salvar alterações',
+    body: `<label for="kNome">Nome<input id="kNome" value="${esc(c.nome)}" autocomplete="off"></label>
+      <div class="grid2"><label for="kValor">Valor (R$)<input id="kValor" inputmode="decimal" value="${esc(fmtInput(c.valor))}"></label>
+        <label for="kVenc">Vencimento<input id="kVenc" type="date" value="${esc(c.vencimento)}"></label></div>
+      <label for="kCat">Categoria<select id="kCat">${options(catNames(), c.categoria)}</select></label>
+      <p class="note">${c.pago ? 'Esta conta está marcada como paga.' : 'Toque no quadrado da lista para marcar como paga.'}</p>
+      <div class="danger-zone"><div class="btn-row">
+        <button type="button" class="btn danger" data-act="delConta" data-id="${esc(c.id)}">Excluir conta</button>
+        ${futuras > 1 ? `<button type="button" class="btn danger" data-act="delContaGrupo" data-id="${esc(c.id)}">${futuras === 2 ? 'Excluir esta e a próxima' : `Excluir esta e as próximas ${futuras - 1}`}</button>` : ''}
+      </div></div>`,
+    onSubmit() {
+      const nome = val('kNome').trim();
+      const valor = parseMoney(val('kValor'));
+      const venc = val('kVenc');
+      if (!nome) { toast('Dê um nome para a conta.'); return false; }
+      if (!(valor > 0)) { toast('Informe um valor maior que zero.'); return false; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(venc)) { toast('Escolha a data de vencimento.'); return false; }
+      Object.assign(c, { nome, valor, vencimento: venc, categoria: val('kCat') });
+      commit(); toast('Conta atualizada');
+    },
+  });
+}
+function removeConta(id, grupoTodo) {
+  const c = data.contas.find(x => x.id === id);
+  if (!c) return;
+  data.contas = grupoTodo
+    ? data.contas.filter(x => !(x.grupo === c.grupo && !x.pago && x.vencimento >= c.vencimento))
+    : data.contas.filter(x => x.id !== id);
+  closeSheet(); commit(); toast(grupoTodo ? 'Parcelas excluídas' : 'Conta excluída');
+}
+
+// ---------------------------------------------------------------- lembretes (notificações no iPhone)
+const reminders = { count: null, denied: false };
+let scheduleT = null;
+function scheduleSoon() { if (!isNative) return; clearTimeout(scheduleT); scheduleT = setTimeout(scheduleReminders, 1200); }
+async function scheduleReminders() {
+  try {
+    const pend = await LocalNotifications.getPending();
+    if (pend.notifications.length) await LocalNotifications.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
+    if (!data.prefs.lembretes.on) { reminders.count = 0; return; }
+    const tm = thisMonth();
+    const bills = [tm, shiftMonth(tm, 1), shiftMonth(tm, 2)].flatMap(contasDoMes); // próximos 3 meses
+    const list = buildReminders(bills, { ...data.prefs.lembretes, ocultar: data.prefs.ocultar, fmt: v => BRL.format(v) });
+    const notifications = list.map((n, i) => ({ id: 1000 + i, title: n.title, body: n.body, schedule: { at: n.at }, extra: { tab: 'contas' } }));
+    if (notifications.length) await LocalNotifications.schedule({ notifications });
+    reminders.count = notifications.length;
+    const perm = await LocalNotifications.checkPermissions();
+    reminders.denied = perm.display !== 'granted';
+  } catch (e) { console.error(e); }
+  if (ui.tab === 'ajustes') renderSettings();
+}
+async function askNotifPermission() {
+  try {
+    let perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') perm = await LocalNotifications.requestPermissions();
+    reminders.denied = perm.display !== 'granted';
+  } catch { reminders.denied = true; }
+  return !reminders.denied;
+}
+async function toggleReminders() {
+  if (!isNative) { toast('Os lembretes funcionam no app do iPhone.'); return; }
+  if (data.prefs.lembretes.on) { data.prefs.lembretes.on = false; commit(); toast('Lembretes desligados'); return; }
+  if (!(await askNotifPermission())) { render(); toast('Permita as notificações em Ajustes do iPhone → Caderneta.'); return; }
+  data.prefs.lembretes.on = true; commit(); toast('Lembretes ligados');
+}
+async function testReminder() {
+  if (!isNative) { toast('Os lembretes funcionam no app do iPhone.'); return; }
+  if (!(await askNotifPermission())) { render(); toast('Permita as notificações em Ajustes do iPhone → Caderneta.'); return; }
+  await LocalNotifications.schedule({ notifications: [{ id: 999, title: 'Lembrete de teste', body: 'É assim que a Caderneta avisa quando uma conta vai vencer.', schedule: { at: new Date(Date.now() + 5000) }, extra: { tab: 'contas' } }] });
+  toast('Lembrete de teste em 5 segundos');
+}
+if (isNative) {
+  LocalNotifications.addListener('localNotificationActionPerformed', () => setTab('contas'));
+  App.addListener('appStateChange', ({ isActive }) => { if (isActive) { render(); scheduleSoon(); } }); // virou o dia/mês: atualiza
+}
+$('remSwitch').onclick = () => toggleReminders();
+$('remDias').addEventListener('change', e => { data.prefs.lembretes.dias = Number(e.target.value); commit(); toast('Lembretes atualizados'); });
+$('remHora').addEventListener('change', e => {
+  if (!/^\d{2}:\d{2}$/.test(e.target.value)) return;
+  data.prefs.lembretes.hora = e.target.value; commit(); toast(`Lembretes às ${e.target.value}`);
 });
 
 // ---------------------------------------------------------------- metas
@@ -515,7 +745,7 @@ function openMove(g, dir) {
 
 // ---------------------------------------------------------------- categorias
 function usosCat(nome) {
-  return data.fixos.filter(f => f.categoria === nome).length + data.lancamentos.filter(t => t.tipo === 'despesa' && t.categoria === nome).length;
+  return data.fixos.filter(f => f.categoria === nome).length + data.contas.filter(c => c.categoria === nome).length + data.lancamentos.filter(t => t.tipo === 'despesa' && t.categoria === nome).length;
 }
 function openCats() {
   const rows = data.categorias.map((c, i) => {
@@ -567,6 +797,7 @@ function openCat(i) {
 }
 function renameCat(old, nome) {
   data.fixos.forEach(f => { if (f.categoria === old) f.categoria = nome; });
+  data.contas.forEach(c => { if (c.categoria === old) c.categoria = nome; });
   data.lancamentos.forEach(t => { if (t.tipo === 'despesa' && t.categoria === old) t.categoria = nome; });
   if (data.limites[old]) { data.limites[nome] = data.limites[old]; delete data.limites[old]; }
   data.categorias.find(c => c.nome === old).nome = nome;
@@ -575,6 +806,7 @@ function deleteCat(i) {
   const c = data.categorias[i];
   if (!c || c.nome === FALLBACK_CAT) return;
   data.fixos.forEach(f => { if (f.categoria === c.nome) f.categoria = FALLBACK_CAT; });
+  data.contas.forEach(x => { if (x.categoria === c.nome) x.categoria = FALLBACK_CAT; });
   data.lancamentos.forEach(t => { if (t.tipo === 'despesa' && t.categoria === c.nome) t.categoria = FALLBACK_CAT; });
   delete data.limites[c.nome];
   data.categorias.splice(i, 1);
@@ -619,7 +851,7 @@ function openReport() {
     kpi('Taxa de economia', taxa === null ? '—' : pctFmt(taxa), 'quanto sobrou das entradas', taxa !== null && taxa < 0 ? 'neg' : 'pos'),
     kpi('Dia a dia', dias ? money(c.varTotal / dias) + '/dia' : '—', dias ? `gastos variáveis em ${dias} dia(s)` : 'mês ainda não começou'),
     kpi('Maior despesa', maior ? money(maior.valor) : '—', maior ? maior.descricao : 'nenhuma despesa'),
-    kpi('Contas fixas pagas', `${c.pagosN} de ${c.fixos.length}`, `falta ${money(c.fixTotal - c.fixPago)}`),
+    kpi('Contas pagas', `${c.pagosN} de ${c.contas.length}`, `falta ${money(c.fixTotal - c.fixPago)}`),
   ].join('');
 
   const ult = ant.length === 1 ? 'último mês' : `últimos ${ant.length} meses`;
@@ -697,11 +929,15 @@ function planilha() {
     .map(t => [excelDate(t.data), t.tipo === 'despesa' ? 'Despesa' : 'Receita', t.descricao, t.categoria, t.tipo === 'despesa' ? -t.valor : t.valor]);
   const fixos = data.fixos.slice().sort((a, b) => a.nome.localeCompare(b.nome))
     .map(f => [f.nome, f.categoria, f.dia, f.valor, f.desde ? monthName(f.desde, 'header') : '', f.ate ? monthName(f.ate, 'header') : 'ativo']);
+  const hoje = todayISO();
+  const avulsas = data.contas.slice().sort((a, b) => a.vencimento.localeCompare(b.vencimento))
+    .map(c => [c.nome, c.categoria, excelDate(c.vencimento), c.valor, c.pago ? 'Paga' : c.vencimento < hoje ? 'Atrasada' : 'A pagar']);
   const metas = data.metas.map(g => [g.nome, g.alvo, g.guardado, Math.max(0, g.alvo - g.guardado), g.alvo ? Math.min(g.guardado / g.alvo, 1) : 0, g.prazo ? monthName(g.prazo, 'header') : 'sem prazo']);
   return [
-    { name: 'Resumo mensal', cols: [{ h: 'Mês', w: 12 }, { h: 'Entradas', t: 'money' }, { h: 'Gastos fixos', t: 'money' }, { h: 'Gastos variáveis', t: 'money', w: 16 }, { h: 'Sobra', t: 'money' }, { h: 'Economia', t: 'pct', w: 11 }], rows: resumo },
+    { name: 'Resumo mensal', cols: [{ h: 'Mês', w: 12 }, { h: 'Entradas', t: 'money' }, { h: 'Contas', t: 'money' }, { h: 'Gastos variáveis', t: 'money', w: 16 }, { h: 'Sobra', t: 'money' }, { h: 'Economia', t: 'pct', w: 11 }], rows: resumo },
     { name: 'Lançamentos', cols: [{ h: 'Data', t: 'date', w: 12 }, { h: 'Tipo', w: 10 }, { h: 'Descrição', w: 30 }, { h: 'Categoria', w: 16 }, { h: 'Valor', t: 'money' }], rows: lanc },
-    { name: 'Gastos fixos', cols: [{ h: 'Nome', w: 26 }, { h: 'Categoria', w: 16 }, { h: 'Vence dia', t: 'int', w: 10 }, { h: 'Valor', t: 'money' }, { h: 'Desde', w: 12 }, { h: 'Até', w: 12 }], rows: fixos },
+    { name: 'Contas avulsas', cols: [{ h: 'Conta', w: 28 }, { h: 'Categoria', w: 16 }, { h: 'Vencimento', t: 'date', w: 12 }, { h: 'Valor', t: 'money' }, { h: 'Situação', w: 11 }], rows: avulsas },
+    { name: 'Contas fixas', cols: [{ h: 'Nome', w: 26 }, { h: 'Categoria', w: 16 }, { h: 'Vence dia', t: 'int', w: 10 }, { h: 'Valor', t: 'money' }, { h: 'Desde', w: 12 }, { h: 'Até', w: 12 }], rows: fixos },
     { name: 'Metas', cols: [{ h: 'Meta', w: 26 }, { h: 'Alvo', t: 'money' }, { h: 'Guardado', t: 'money' }, { h: 'Falta', t: 'money' }, { h: 'Progresso', t: 'pct', w: 11 }, { h: 'Prazo', w: 12 }], rows: metas },
   ];
 }
@@ -722,14 +958,14 @@ $('importFile').addEventListener('change', e => {
     let parsed;
     try { parsed = JSON.parse(reader.result); } catch { toast('Esse arquivo não é um backup da Caderneta.'); return; }
     const raw = parsed && parsed.app === 'caderneta' ? parsed.dados : parsed;
-    if (!isObj(raw) || !('fixos' in raw || 'lancamentos' in raw || 'metas' in raw)) { toast('Esse arquivo não é um backup da Caderneta.'); return; }
+    if (!isObj(raw) || !('fixos' in raw || 'contas' in raw || 'lancamentos' in raw || 'metas' in raw)) { toast('Esse arquivo não é um backup da Caderneta.'); return; }
     const novo = normalize(raw);
     novo.prefs = { ...data.prefs }; // bloqueio e olho são do aparelho, não do backup
     const quando = parsed.exportadoEm ? new Date(parsed.exportadoEm).toLocaleDateString('pt-BR') : 'data desconhecida';
     openSheet({
       title: 'Restaurar backup',
       submitLabel: 'Restaurar',
-      body: `<p>Backup de <b>${esc(quando)}</b> com ${novo.fixos.length} gastos fixos, ${novo.lancamentos.length} lançamentos e ${novo.metas.length} metas.</p>
+      body: `<p>Backup de <b>${esc(quando)}</b> com ${novo.fixos.length + novo.contas.length} contas, ${novo.lancamentos.length} lançamentos e ${novo.metas.length} metas.</p>
         <p class="note">Os dados atuais deste iPhone serão substituídos pelos do backup.</p>`,
       onSubmit() { data = novo; commit(); toast('Backup restaurado'); },
     });
@@ -836,7 +1072,7 @@ $('eyeBtn').onclick = toggleHide;
 $('hideSwitch').onclick = toggleHide;
 $('bioSwitch').onclick = () => toggleBio();
 $('fab').onclick = () => {
-  if (ui.tab === 'fixos') openFix(null);
+  if (ui.tab === 'contas') openNovaConta();
   else if (ui.tab === 'metas') openGoal(null);
   else openTx(null);
 };
@@ -852,12 +1088,18 @@ document.addEventListener('click', e => {
     case 'closeSheet': closeSheet(); break;
     case 'txFilter': ui.txFilter = b.dataset.f; render(); break;
     case 'togglePago': {
+      if (b.dataset.kind === 'avulsa') { const c = data.contas.find(x => x.id === id); if (c) { c.pago = !c.pago; commit(); } break; }
       const m = ui.month;
       const p = { ...(data.pagos[m] || {}) };
       if (p[id]) delete p[id]; else p[id] = true;
       data.pagos[m] = p; commit(); break;
     }
     case 'editFix': openFix(data.fixos.find(f => f.id === id)); break;
+    case 'editConta': openConta(data.contas.find(c => c.id === id)); break;
+    case 'delConta': if (confirmTap(b, 'Toque de novo para excluir')) removeConta(id, false); break;
+    case 'delContaGrupo': if (confirmTap(b, 'Toque de novo para excluir')) removeConta(id, true); break;
+    case 'enableReminders': toggleReminders(); break;
+    case 'testReminder': testReminder(); break;
     case 'delFix': if (confirmTap(b, 'Toque de novo para remover')) removeFix(id); break;
     case 'editTx': openTx(data.lancamentos.find(t => t.id === id)); break;
     case 'delTx': if (confirmTap(b, 'Toque de novo para excluir')) { data.lancamentos = data.lancamentos.filter(t => t.id !== id); closeSheet(); commit(); toast('Lançamento excluído'); } break;
@@ -888,5 +1130,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) rend
   if (isNative) await checkBio();
   if (data.prefs.bio && isNative) { lockState.locked = true; showLock(); }
   render();
+  scheduleSoon(); // refaz os lembretes com os dados atuais
   if (lockState.locked) unlock();
 })();

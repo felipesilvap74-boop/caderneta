@@ -2,7 +2,7 @@
 :root{
   --bg:#F2F4F1; --surface:#FFFFFF; --ink:#16201C; --muted:#5D6B64; --line:#DCE2DD;
   --accent:#1D6A50; --on-accent:#FFFFFF; --accent-soft:#E1EEE8;
-  --ok:#2F7D4F; --warn:#B7791F; --bad:#B43A2E; --bad-soft:#F7E3E0;
+  --ok:#2F7D4F; --warn:#B7791F; --bad:#B43A2E; --bad-soft:#F7E3E0; --warn-soft:#F7ECD9;
   --bar-bg:rgba(242,244,241,.88);
   --c1:#1D6A50; --c2:#3E7CB1; --c3:#C9893A; --c4:#8A5AA8; --c5:#C2574A; --c6:#4F9C96; --c7:#7C8A3A; --c8:#9A6B4F; --c9:#5F6FA3; --c10:#8C9590; --c11:#C25A8A; --c12:#6B4FC2;
   --f-body:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -17,7 +17,7 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0F1513; --surface:#18201D; --ink:#E6ECE8; --muted:#97A69E; --line:#2A3531;
   --accent:#5CC29A; --on-accent:#0C1A14; --accent-soft:#1D3229;
-  --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220;
+  --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220; --warn-soft:#3A2E1A;
   --bar-bg:rgba(15,21,19,.88);
   --c1:#5CC29A; --c2:#6FA8DA; --c3:#E0A84E; --c4:#B48AD1; --c5:#EE7A6C; --c6:#6CC3BC; --c7:#AFC060; --c8:#C9997A; --c9:#8E9CD4; --c10:#7D8883; --c11:#E58AB5; --c12:#A592EC;
   color-scheme:dark;
@@ -25,7 +25,7 @@
 :root[data-theme="dark"]{
   --bg:#0F1513; --surface:#18201D; --ink:#E6ECE8; --muted:#97A69E; --line:#2A3531;
   --accent:#5CC29A; --on-accent:#0C1A14; --accent-soft:#1D3229;
-  --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220;
+  --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220; --warn-soft:#3A2E1A;
   --bar-bg:rgba(15,21,19,.88);
   --c1:#5CC29A; --c2:#6FA8DA; --c3:#E0A84E; --c4:#B48AD1; --c5:#EE7A6C; --c6:#6CC3BC; --c7:#AFC060; --c8:#C9997A; --c9:#8E9CD4; --c10:#7D8883; --c11:#E58AB5; --c12:#A592EC;
   color-scheme:dark;
@@ -214,3 +214,15 @@ table.rep tfoot td{font-weight:700}
 @media (prefers-reduced-motion: no-preference){body,.panel,.summary>div,header.top,.tabbar{transition:background-color .25s ease,color .25s ease,border-color .25s ease}}
 @media (max-width:399px){h1{font-size:1.2rem}.month span{min-width:52px;font-size:.88rem}.top-inner{gap:6px}.eye{width:34px;height:34px}.month button{width:28px;height:28px}}
 @media (max-width:340px){#screenTitle{font-size:1.05rem}}
+
+/* contas a vencer */
+.groups{display:flex;flex-direction:column;gap:16px}
+.group{display:flex;flex-direction:column;gap:6px}
+.group-head{display:flex;justify-content:space-between;gap:10px;font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;font-weight:700;color:var(--muted);padding:0 4px}
+.group-head.bad{color:var(--bad)}
+.group-head.warn{color:var(--warn)}
+.group-head.ok{color:var(--ok)}
+.chip.soon{background:var(--warn-soft);color:var(--warn)}
+.row.is-paid .name b{color:var(--muted)}
+.row.is-paid .amount{color:var(--muted)}
+#remOpts{padding-top:4px}

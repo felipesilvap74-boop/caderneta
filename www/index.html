@@ -34,7 +34,7 @@
   <section class="view" id="view-resumo">
     <div class="summary">
       <div><span class="label">Entradas</span><span class="big num" id="sumIn">R$ 0,00</span><span class="sub" id="sumInSub"></span></div>
-      <div><span class="label">Gastos fixos</span><span class="big num" id="sumFix">R$ 0,00</span><span class="sub" id="sumFixSub"></span></div>
+      <div><span class="label">Contas</span><span class="big num" id="sumFix">R$ 0,00</span><span class="sub" id="sumFixSub"></span></div>
       <div><span class="label">Variáveis</span><span class="big num" id="sumVar">R$ 0,00</span><span class="sub" id="sumVarSub"></span></div>
       <div><span class="label">Sobra do mês</span><span class="big num" id="sumLeft">R$ 0,00</span><span class="sub" id="sumLeftSub"></span></div>
     </div>
@@ -56,7 +56,7 @@
       <div class="cat-list" id="catLimits"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Próximos vencimentos</h2><button class="link" data-tab="fixos">Ver todos</button></div>
+      <div class="panel-head"><h2>Próximos vencimentos</h2><button class="link" data-tab="contas">Ver todas</button></div>
       <div class="rows" id="upcoming"></div>
     </div>
     <div class="panel">
@@ -65,10 +65,12 @@
     </div>
   </section>
 
-  <!-- FIXOS -->
-  <section class="view" id="view-fixos" hidden>
-    <p class="hint">Contas que se repetem todo mês. Toque no quadrado quando pagar.</p>
-    <div class="panel flush"><div class="rows" id="fixList"></div></div>
+  <!-- CONTAS A VENCER -->
+  <section class="view" id="view-contas" hidden>
+    <p class="hint">Contas a vencer: as de todo mês e as de uma vez só (boletos, parcelas). Toque no quadrado quando pagar.</p>
+    <div class="kpis" id="contasSummary"></div>
+    <div id="remindNudge"></div>
+    <div class="groups" id="contasList"></div>
   </section>
 
   <!-- LANÇAMENTOS -->
@@ -104,6 +106,21 @@
         <label><input type="radio" name="tema" value="escuro">Escuro</label>
       </div>
       <p class="note" id="themeNote">Automático segue o modo claro/escuro do iPhone. Também dá para trocar no botão de sol/lua lá em cima.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Lembretes</h2>
+      <div class="setting">
+        <div><b id="remTitle">Avisar antes de vencer</b><p class="note" id="remNote">Notificação no iPhone para cada conta que ainda não foi paga.</p></div>
+        <button class="switch" id="remSwitch" role="switch" aria-checked="false" aria-labelledby="remTitle"><span></span></button>
+      </div>
+      <div class="grid2" id="remOpts" hidden>
+        <label for="remDias">Quando avisar
+          <select id="remDias"><option value="0">No dia</option><option value="1">1 dia antes</option><option value="2">2 dias antes</option><option value="3">3 dias antes</option><option value="5">5 dias antes</option><option value="7">7 dias antes</option></select>
+        </label>
+        <label for="remHora">Horário<input id="remHora" type="time" value="09:00"></label>
+      </div>
+      <button class="btn" data-act="testReminder" id="remTest">Enviar lembrete de teste</button>
     </div>
 
     <div class="panel">
@@ -158,8 +175,8 @@
   <button data-tab="resumo" aria-current="page">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-7M22 19H2"/></svg><span>Resumo</span>
   </button>
-  <button data-tab="fixos">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15l2 2 4-4"/></svg><span>Fixos</span>
+  <button data-tab="contas">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15l2 2 4-4"/></svg><span>Contas</span>
   </button>
   <button data-tab="lancamentos">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Lançamentos</span>
