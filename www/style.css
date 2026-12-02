@@ -11,20 +11,31 @@
   --safe-t:env(safe-area-inset-top, 0px); --safe-b:env(safe-area-inset-bottom, 0px);
   --safe-l:env(safe-area-inset-left, 0px); --safe-r:env(safe-area-inset-right, 0px);
   --header-h:56px; --tab-h:56px;
+  color-scheme:light;
 }
-@media (prefers-color-scheme: dark){:root{
+/* tema: automático segue o iPhone; data-theme="light"/"dark" força claro ou escuro */
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0F1513; --surface:#18201D; --ink:#E6ECE8; --muted:#97A69E; --line:#2A3531;
   --accent:#5CC29A; --on-accent:#0C1A14; --accent-soft:#1D3229;
   --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220;
   --bar-bg:rgba(15,21,19,.88);
   --c1:#5CC29A; --c2:#6FA8DA; --c3:#E0A84E; --c4:#B48AD1; --c5:#EE7A6C; --c6:#6CC3BC; --c7:#AFC060; --c8:#C9997A; --c9:#8E9CD4; --c10:#7D8883; --c11:#E58AB5; --c12:#A592EC;
+  color-scheme:dark;
 }}
+:root[data-theme="dark"]{
+  --bg:#0F1513; --surface:#18201D; --ink:#E6ECE8; --muted:#97A69E; --line:#2A3531;
+  --accent:#5CC29A; --on-accent:#0C1A14; --accent-soft:#1D3229;
+  --ok:#62C48A; --warn:#E0A84E; --bad:#EE7A6C; --bad-soft:#3A2220;
+  --bar-bg:rgba(15,21,19,.88);
+  --c1:#5CC29A; --c2:#6FA8DA; --c3:#E0A84E; --c4:#B48AD1; --c5:#EE7A6C; --c6:#6CC3BC; --c7:#AFC060; --c8:#C9997A; --c9:#8E9CD4; --c10:#7D8883; --c11:#E58AB5; --c12:#A592EC;
+  color-scheme:dark;
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink)}
 body{font-family:var(--f-body);font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%;overscroll-behavior-y:none}
 [hidden]{display:none!important}
 h1,h2,h3{font-family:var(--f-display);margin:0;letter-spacing:-.01em;text-wrap:balance}
-h1{font-size:1.4rem;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h1{font-size:1.3rem;font-weight:700;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 h2{font-size:1.05rem;font-weight:650}
 h3{font-size:1rem;font-weight:600}
 button,input,select{font:inherit;color:inherit}
@@ -39,7 +50,7 @@ button{cursor:pointer}
 header.top{position:fixed;top:0;left:0;right:0;z-index:20;background:var(--bar-bg);-webkit-backdrop-filter:saturate(180%) blur(16px);backdrop-filter:saturate(180%) blur(16px);border-bottom:1px solid var(--line);padding-top:var(--safe-t)}
 .top-inner{height:var(--header-h);display:flex;align-items:center;justify-content:space-between;gap:8px;padding-left:max(16px,var(--safe-l));padding-right:max(16px,var(--safe-r))}
 .month{display:flex;align-items:center;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px}
-.month button{border:0;background:transparent;width:32px;height:32px;border-radius:50%;font-size:1.2rem;line-height:1}
+.month button{border:0;background:transparent;width:30px;height:30px;border-radius:50%;font-size:1.2rem;line-height:1}
 .month button:active{background:var(--accent-soft)}
 .month span{min-width:72px;text-align:center;font-weight:600;font-size:.9rem;white-space:nowrap}
 
@@ -147,7 +158,7 @@ input[type="date"],input[type="month"]{min-height:46px}
 @media (prefers-reduced-motion: no-preference){.bar i,.alloc i{transition:width .35s ease}}
 
 /* olho (esconder valores) */
-.eye{flex:0 0 auto;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;padding:0;color:var(--muted)}
+.eye{flex:0 0 auto;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;padding:0;color:var(--muted)}
 .eye svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .eye[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}
 
@@ -198,3 +209,8 @@ table.rep th{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color
 table.rep tr:last-child td{border-bottom:0}
 table.rep tfoot td{font-weight:700}
 .sec-title{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700;margin:6px 0 -4px}
+
+/* troca suave de tema */
+@media (prefers-reduced-motion: no-preference){body,.panel,.summary>div,header.top,.tabbar{transition:background-color .25s ease,color .25s ease,border-color .25s ease}}
+@media (max-width:399px){h1{font-size:1.2rem}.month span{min-width:52px;font-size:.88rem}.top-inner{gap:6px}.eye{width:34px;height:34px}.month button{width:28px;height:28px}}
+@media (max-width:340px){#screenTitle{font-size:1.05rem}}

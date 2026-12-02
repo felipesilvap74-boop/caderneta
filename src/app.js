@@ -3,6 +3,7 @@ import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { BiometricAuth, BiometryType } from '@aparajita/capacitor-biometric-auth';
 import { buildXlsx, excelDate } from './xlsx.js';
 
@@ -53,7 +54,7 @@ const daysInMonth = m => { const [y, mo] = m.split('-').map(Number); return new 
 const defaultCats = () => DEFAULT_CATS.map(([nome, cor]) => ({ nome, cor }));
 const empty = () => ({
   versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, lancamentos: [], metas: [],
-  categorias: defaultCats(), prefs: { ocultar: false, bio: false }, ultimoBackup: null,
+  categorias: defaultCats(), prefs: { ocultar: false, bio: false, tema: 'auto' }, ultimoBackup: null,
 });
 const num = v => (isFinite(Number(v)) ? Number(v) : 0);
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -90,13 +91,17 @@ function normalize(d) {
       prazo: /^\d{4}-\d{2}$/.test(g.prazo) ? g.prazo : null,
     })),
     categorias,
-    prefs: { ocultar: !!(isObj(d.prefs) && d.prefs.ocultar), bio: !!(isObj(d.prefs) && d.prefs.bio) },
+    prefs: {
+      ocultar: !!(isObj(d.prefs) && d.prefs.ocultar), bio: !!(isObj(d.prefs) && d.prefs.bio),
+      tema: isObj(d.prefs) && ['claro', 'escuro'].includes(d.prefs.tema) ? d.prefs.tema : 'auto',
+    },
     ultimoBackup: str(d.ultimoBackup) || null,
   };
 }
 
 let data = empty();
 const ui = { month: thisMonth(), tab: 'resumo', txFilter: 'todos' };
+const narrow = window.matchMedia('(max-width: 399px)');
 
 const catNames = () => data.categorias.map(c => c.nome);
 const catColor = nome => { const c = data.categorias.find(x => x.nome === nome); return `var(--${c ? c.cor : 'c10'})`; };
@@ -160,7 +165,7 @@ function delta(cur, prev) {
 
 // ---------------------------------------------------------------- render
 function render() {
-  $('monthLabel').textContent = monthName(ui.month, 'header');
+  $('monthLabel').textContent = monthName(ui.month, narrow.matches ? 'short' : 'header'); // telas estreitas: "Dez 26"
   $('screenTitle').textContent = TABS[ui.tab];
   for (const t of Object.keys(TABS)) $('view-' + t).hidden = t !== ui.tab;
   document.querySelectorAll('.tabbar button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === ui.tab ? 'page' : 'false'));
@@ -170,6 +175,9 @@ function render() {
   $('eyeBtn').setAttribute('aria-pressed', String(hidden));
   $('eyeBtn').setAttribute('aria-label', hidden ? 'Mostrar valores' : 'Esconder valores');
   $('eyeOpen').toggleAttribute('hidden', hidden); $('eyeShut').toggleAttribute('hidden', !hidden); // ícones SVG: precisa do atributo
+  const dark = isDark();
+  $('themeMoon').toggleAttribute('hidden', dark); $('themeSun').toggleAttribute('hidden', !dark);
+  $('themeBtn').setAttribute('aria-label', dark ? 'Mudar para tema claro' : 'Mudar para tema escuro');
 
   const c = calc(ui.month);
   renderSummary(c);
@@ -348,6 +356,7 @@ function renderSettings() {
     : data.prefs.bio ? `O app pede o ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
     : `Pede o ${label} (ou o código do iPhone) para abrir o app.`;
   $('hideSwitch').setAttribute('aria-checked', String(hidden));
+  document.querySelectorAll('#themeSeg input').forEach(r => { r.checked = r.value === data.prefs.tema; });
   $('catsInfo').textContent = `${data.categorias.length} categorias de despesa. Crie, renomeie e escolha a cor de cada uma.`;
   $('backupInfo').textContent = data.ultimoBackup
     ? `Último backup: ${new Date(data.ultimoBackup).toLocaleDateString('pt-BR')}. Os dados ficam salvos só neste iPhone.`
@@ -797,6 +806,27 @@ function confirmTap(btn, label) {
   return false;
 }
 
+// ---------------------------------------------------------------- tema claro/escuro
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => data.prefs.tema === 'escuro' || (data.prefs.tema === 'auto' && systemDark.matches);
+function applyTheme() {
+  const t = data.prefs.tema;
+  const root = document.documentElement;
+  if (t === 'auto') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', t === 'escuro' ? 'dark' : 'light');
+  document.querySelector('meta[name=color-scheme]').content = t === 'auto' ? 'light dark' : t === 'escuro' ? 'dark' : 'light';
+  try { localStorage.setItem('caderneta_tema', t); } catch { /* sem localStorage: só pisca ao abrir */ }
+  // texto da barra de status (hora, bateria) claro no tema escuro e escuro no tema claro
+  if (isNative) StatusBar.setStyle({ style: t === 'auto' ? Style.Default : t === 'escuro' ? Style.Dark : Style.Light }).catch(() => {});
+}
+function setTheme(t) {
+  data.prefs.tema = t; applyTheme(); commit();
+  toast(t === 'auto' ? 'Tema automático (segue o iPhone)' : t === 'escuro' ? 'Tema escuro' : 'Tema claro');
+}
+systemDark.addEventListener('change', () => { if (data.prefs.tema === 'auto') render(); });
+$('themeBtn').onclick = () => setTheme(isDark() ? 'claro' : 'escuro');
+$('themeSeg').addEventListener('change', e => { if (e.target.name === 'tema') setTheme(e.target.value); });
+
 // ---------------------------------------------------------------- navegação e ações
 function setTab(t) { if (!TABS[t]) return; ui.tab = t; window.scrollTo(0, 0); render(); }
 function toggleHide() { data.prefs.ocultar = !data.prefs.ocultar; commit(); toast(data.prefs.ocultar ? 'Valores escondidos' : 'Valores visíveis'); }
@@ -854,6 +884,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) rend
 (async function start() {
   render();
   await load();
+  applyTheme();
   if (isNative) await checkBio();
   if (data.prefs.bio && isNative) { lockState.locked = true; showLock(); }
   render();
