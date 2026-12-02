@@ -6,8 +6,15 @@
 <meta name="color-scheme" content="light dark">
 <meta name="format-detection" content="telephone=no">
 <title>Caderneta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Caderneta">
+<meta name="theme-color" id="themeColor" content="#EDF2EF">
 <link rel="stylesheet" href="style.css">
-<script>try{var t=localStorage.getItem('caderneta_tema');if(t==='escuro'||t==='claro'){document.documentElement.setAttribute('data-theme',t==='escuro'?'dark':'light');document.querySelector('meta[name=color-scheme]').content=t==='escuro'?'dark':'light';}}catch(e){}</script>
+<script>try{var t=localStorage.getItem('caderneta_tema');document.getElementById('themeColor').content=(t==='escuro'||(t!=='claro'&&matchMedia('(prefers-color-scheme: dark)').matches))?'#070C0A':'#EDF2EF';if(t==='escuro'||t==='claro'){document.documentElement.setAttribute('data-theme',t==='escuro'?'dark':'light');document.querySelector('meta[name=color-scheme]').content=t==='escuro'?'dark':'light';}}catch(e){}</script>
 </head>
 <body>
 <header class="top" id="top">
@@ -32,6 +39,7 @@
   <h1 id="screenTitle" class="large-title">Resumo</h1>
   <!-- RESUMO -->
   <section class="view" id="view-resumo">
+    <div id="installNudge"></div>
     <div class="summary">
       <div><span class="label">Entradas</span><span class="big num" id="sumIn">R$ 0,00</span><span class="sub" id="sumInSub"></span></div>
       <div><span class="label">Contas</span><span class="big num" id="sumFix">R$ 0,00</span><span class="sub" id="sumFixSub"></span></div>

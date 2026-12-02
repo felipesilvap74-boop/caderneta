@@ -325,3 +325,7 @@ body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(var(--
 .pay-tag{color:var(--ok);font-weight:650}
 .ext-item>label.num{display:block;font-size:.95rem;color:var(--ink)}
 .ext-item>label.num.pos{color:var(--ok)}
+
+/* versão pelo link: aviso para adicionar à Tela de Início */
+.nudge.install{align-items:flex-start;line-height:1.4}
+.share-ico{display:inline-block;font-size:1.05em;line-height:1;transform:translateY(1px)}

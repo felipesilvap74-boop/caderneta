@@ -224,7 +224,7 @@ function render() {
 
   const c = calc(ui.month);
   renderSummary(c);
-  if (ui.tab === 'resumo') { renderNudge(); renderDonut(c); renderCompare(c); renderLimits(c); renderUpcoming(c); renderHistory(); }
+  if (ui.tab === 'resumo') { renderInstall(); renderNudge(); renderDonut(c); renderCompare(c); renderLimits(c); renderUpcoming(c); renderHistory(); }
   if (ui.tab === 'contas') renderContas(c);
   if (ui.tab === 'lancamentos') renderTx();
   if (ui.tab === 'metas') renderGoals();
@@ -250,6 +250,17 @@ function renderSummary(c) {
   $('alloc').innerHTML = parts.map(p => `<i style="width:${(p[1] / base * 100).toFixed(2)}%;background:${p[2]}"></i>`).join('');
   $('allocLegend').innerHTML = parts.map(p => `<span><span class="dot" style="background:${p[2]}"></span>${esc(p[0])} <span class="num">${Math.round(p[1] / base * 100)}%</span></span>`).join('')
     + (c.sobra < 0 ? `<span class="neg">Gastos passam das entradas em ${esc(money(-c.sobra))}</span>` : '');
+}
+
+// versão pelo link (Safari): ensina a colocar na Tela de Início, onde os dados ficam guardados no "app"
+const standalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+const ehIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function renderInstall() {
+  const el = $('installNudge');
+  let dispensado = false;
+  try { dispensado = localStorage.getItem('caderneta_instalar_ok') === '1'; } catch { /* sem localStorage */ }
+  if (isNative || standalone() || !ehIOS || dispensado) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="nudge install"><span><b>Use como app:</b> toque em <span class="share-ico" aria-label="Compartilhar">⎙</span> <b>Compartilhar</b> e depois em <b>“Adicionar à Tela de Início”</b>. Abra sempre pelo ícone: é lá que seus dados ficam guardados.</span><button class="btn small" data-act="installOk">Entendi</button></div>`;
 }
 
 function renderNudge() {
@@ -443,7 +454,7 @@ function renderSettings() {
   const sw = $('bioSwitch');
   sw.setAttribute('aria-checked', String(data.prefs.bio));
   sw.disabled = !isNative;
-  $('bioNote').textContent = !isNative ? 'Disponível no app do iPhone.'
+  $('bioNote').textContent = !isNative ? 'Disponível só no app instalado (não na versão pelo link).'
     : data.prefs.bio ? `O app pede o ${label} ao abrir e quando você volta depois de ${LOCK_GRACE_MS / 1000} segundos fora.`
     : `Pede o ${label} (ou o código do iPhone) para abrir o app.`;
   $('hideSwitch').setAttribute('aria-checked', String(hidden));
@@ -461,7 +472,7 @@ function renderSettings() {
   $('remDias').value = String(L.dias);
   if (document.activeElement !== $('remHora')) $('remHora').value = L.hora;
   $('remOpts').hidden = !L.on; $('remTest').hidden = !isNative;
-  $('remNote').textContent = !isNative ? 'Disponível no app do iPhone.'
+  $('remNote').textContent = !isNative ? 'Disponível só no app instalado (não na versão pelo link).'
     : reminders.denied ? 'Notificações bloqueadas. Libere em Ajustes do iPhone → Caderneta → Notificações.'
     : L.on ? (reminders.count === null ? 'Agendando…' : `${reminders.count} ${reminders.count === 1 ? 'aviso agendado' : 'avisos agendados'} para os próximos 3 meses.`)
     : 'Notificação no iPhone para cada conta que ainda não foi paga.';
@@ -1274,6 +1285,8 @@ function applyTheme() {
   else root.setAttribute('data-theme', t === 'escuro' ? 'dark' : 'light');
   document.querySelector('meta[name=color-scheme]').content = t === 'auto' ? 'light dark' : t === 'escuro' ? 'dark' : 'light';
   try { localStorage.setItem('caderneta_tema', t); } catch { /* sem localStorage: só pisca ao abrir */ }
+  // versão pelo link: a barra de status (hora, bateria) acompanha a cor do fundo
+  $('themeColor').setAttribute('content', isDark() ? '#070C0A' : '#EDF2EF');
   // texto da barra de status (hora, bateria) claro no tema escuro e escuro no tema claro
   if (isNative) StatusBar.setStyle({ style: t === 'auto' ? Style.Default : t === 'escuro' ? Style.Dark : Style.Light }).catch(() => {});
 }
@@ -1281,7 +1294,7 @@ function setTheme(t) {
   data.prefs.tema = t; applyTheme(); commit();
   toast(t === 'auto' ? 'Tema automático (segue o iPhone)' : t === 'escuro' ? 'Tema escuro' : 'Tema claro');
 }
-systemDark.addEventListener('change', () => { if (data.prefs.tema === 'auto') render(); });
+systemDark.addEventListener('change', () => { if (data.prefs.tema === 'auto') { applyTheme(); render(); } });
 $('themeBtn').onclick = () => setTheme(isDark() ? 'claro' : 'escuro');
 $('themeSeg').addEventListener('change', e => { if (e.target.name === 'tema') setTheme(e.target.value); });
 
@@ -1308,6 +1321,7 @@ document.addEventListener('click', e => {
   const i = b.dataset.i !== undefined ? Number(b.dataset.i) : null;
   switch (b.dataset.act) {
     case 'closeSheet': closeSheet(); break;
+    case 'installOk': try { localStorage.setItem('caderneta_instalar_ok', '1'); } catch { /* sem localStorage */ } render(); break;
     case 'txFilter': ui.txFilter = b.dataset.f; render(); break;
     case 'togglePago': {
       if (b.dataset.kind === 'avulsa') { const c = data.contas.find(x => x.id === id); if (c) { c.pago = !c.pago; commit(); } break; }
@@ -1347,6 +1361,11 @@ document.addEventListener('click', e => {
 
 // volta para o mês atual quando o app reabre num mês novo
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+
+if (!isNative) {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
 
 (async function start() {
   render();
