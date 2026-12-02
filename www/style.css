@@ -7,7 +7,7 @@
   --accent:#0E7A57; --on-accent:#FFFFFF; --accent-soft:rgba(14,122,87,.12); --accent-glow:rgba(14,122,87,.32);
   --ok:#14805A; --warn:#B26B00; --bad:#C2372B; --bad-soft:rgba(194,55,43,.12); --warn-soft:rgba(178,107,0,.13);
   /* fundo (manchas de cor atrás do vidro) */
-  --blob1:rgba(30,165,110,.42); --blob2:rgba(64,140,215,.34); --blob3:rgba(245,170,70,.30); --blob4:rgba(150,110,225,.26);
+  --blob1:rgba(30,165,110,.30); --blob2:rgba(64,140,215,.22); --blob3:rgba(245,170,70,.20); --blob4:rgba(150,110,225,.17);
   /* vidro */
   --glass:rgba(255,255,255,.50); --glass-strong:rgba(255,255,255,.80); --glass-tint:rgba(255,255,255,.34);
   --glass-border:rgba(255,255,255,.85); --glass-edge:rgba(20,50,40,.10);
@@ -58,7 +58,8 @@
 
 /* ------------------------------------------------------------------ base */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink)}
+html{margin:0;background:var(--bg);color:var(--ink)}
+body{margin:0;background:transparent;color:var(--ink);min-height:100%}
 body{font-family:var(--f-body);font-size:16px;line-height:1.42;-webkit-text-size-adjust:100%;overscroll-behavior-y:none;-webkit-font-smoothing:antialiased}
 /* fundo: manchas de cor suaves, fixas, para o vidro ter o que refletir */
 body::before{content:"";position:fixed;inset:-20vmax;z-index:-1;pointer-events:none;
@@ -93,9 +94,7 @@ button{cursor:pointer}
 header.top{position:fixed;top:0;left:0;right:0;z-index:20;padding-top:var(--safe-t)}
 /* "borda de rolagem": o conteúdo some suavemente sob o topo */
 header.top::before{content:"";position:absolute;inset:0 0 -26px 0;z-index:-1;pointer-events:none;
-  background:linear-gradient(180deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 70%,transparent) 55%,transparent 100%);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
-  -webkit-mask-image:linear-gradient(180deg,#000 55%,transparent);mask-image:linear-gradient(180deg,#000 55%,transparent)}
+  background:linear-gradient(180deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 78%,transparent) 50%,color-mix(in srgb,var(--bg) 30%,transparent) 78%,transparent 100%)}
 .top-inner{height:var(--header-h);display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-left:max(20px,calc(var(--safe-l) + 16px));padding-right:max(16px,var(--safe-r))}
 .month{display:flex;align-items:center;gap:0;background:var(--glass-shine),var(--glass);border:1px solid var(--glass-border);border-radius:999px;padding:3px;box-shadow:var(--glass-hl),0 0 0 .5px var(--glass-edge),0 6px 18px rgba(0,0,0,.08)}
 .month button{border:0;background:transparent;width:32px;height:32px;border-radius:50%;font-size:1.25rem;line-height:1;color:var(--ink)}
@@ -309,7 +308,7 @@ table.rep tfoot td{font-weight:750}
 /* ------------------------------------------------------------------ acessibilidade: sem transparência */
 @media (prefers-reduced-transparency: reduce){
   :root:root:root{--glass:var(--bg);--glass-strong:var(--bg);--glass-tint:var(--bg)} /* vale também no tema escuro */
-  .panel,.summary>div,.kpi,.table-wrap,.ext-renda,.month,.eye,.tabbar,.filters button,.btn,.toast,.lock-inner,.nudge,.fab,.sheet,header.top::before{-webkit-backdrop-filter:none;backdrop-filter:none}
+  .panel,.summary>div,.kpi,.table-wrap,.ext-renda,.month,.eye,.tabbar,.filters button,.btn,.toast,.lock-inner,.nudge,.fab,.sheet{-webkit-backdrop-filter:none;backdrop-filter:none}
   body::before{display:none}
 }
 
