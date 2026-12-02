@@ -1,0 +1,9 @@
+{
+  "appId": "com.caderneta.app",
+  "appName": "Caderneta",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": true
+  }
+}

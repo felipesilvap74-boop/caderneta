@@ -1,0 +1,21 @@
+{
+  "name": "caderneta",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Caderneta Financeira: controle de gastos fixos, lançamentos e metas para iPhone",
+  "scripts": {
+    "build": "esbuild src/app.js --bundle --format=iife --target=safari15 --minify --outfile=www/app.js",
+    "dev": "esbuild src/app.js --bundle --format=iife --target=safari15 --outfile=www/app.js --watch"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.6.2",
+    "@capacitor/filesystem": "8.1.5",
+    "@capacitor/ios": "8.6.2",
+    "@capacitor/preferences": "8.0.1",
+    "@capacitor/share": "8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2",
+    "esbuild": "0.28.2"
+  }
+}
