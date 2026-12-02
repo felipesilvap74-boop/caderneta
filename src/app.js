@@ -578,7 +578,7 @@ $('sheet').addEventListener('change', e => {
   if (e.target.name === 'ext' && extPreview) {
     const { marc, total } = extTotal();
     $('extTotal').textContent = BRL.format(total);
-    $('extCount').textContent = `${marc.length} de ${extPreview.novas.length} entradas marcadas`;
+    $('extCount').textContent = marcadasTxt(marc.length);
   }
   if (e.target.name === 'kTipo') {
     const fixa = e.target.value === 'fixa';
@@ -760,15 +760,25 @@ function conferirExtrato(st) {
   const r = entradasDoMes(st.itens, mes);
   // já importadas ou já desmarcadas por você numa importação anterior
   const ja = new Set([...data.lancamentos.filter(t => t.ref).map(t => t.ref), ...((data.extratos[mes] && data.extratos[mes].ignorados) || [])]);
-  const novas = r.entradas.filter(x => !ja.has(x.ref));
-  const repetidas = r.entradas.length - novas.length;
-  if (!novas.length) {
-    avisoExtrato(repetidas ? 'Essas entradas já foram importadas' : `Nenhuma entrada de ${monthName(mes)} nesse extrato`,
-      repetidas ? `As ${repetidas} entradas de ${esc(monthName(mes))} desse arquivo já foram conferidas antes (importadas ou desmarcadas por você).`
-        : `O arquivo tem ${st.itens.length} lançamentos, mas nenhum dinheiro recebido em ${esc(monthName(mes))}. Confira se o período do extrato inclui este mês.`);
+  const novasE = r.entradas.filter(x => !ja.has(x.ref));
+  const novasS = r.saidasLista.filter(x => !ja.has(x.ref));
+  const repetidas = r.entradas.length - novasE.length;
+  if (!novasE.length && !novasS.length) {
+    if (repetidas) {
+      avisoExtrato('Essas entradas já foram importadas', `As ${repetidas} entradas de ${esc(monthName(mes))} desse arquivo já foram conferidas antes (importadas ou desmarcadas por você).`);
+    } else {
+      // mostra o período que o app encontrou no arquivo, para ver se o extrato é do mês certo
+      const datas = st.itens.map(i => i.data).sort();
+      const dBR = iso => iso.split('-').reverse().join('/');
+      const porMes = Object.entries(st.itens.reduce((a, i) => { const m = i.data.slice(0, 7); a[m] = (a[m] || 0) + 1; return a; }, {}))
+        .map(([m, n]) => `${monthName(m)}: ${n}`).join(' · ');
+      avisoExtrato(`Nenhum lançamento de ${monthName(mes)} nesse extrato`,
+        `O arquivo tem ${st.itens.length} lançamentos, de <b>${esc(dBR(datas[0]))}</b> a <b>${esc(dBR(datas[datas.length - 1]))}</b> (${esc(porMes)}). Baixe de novo escolhendo um período que inclua ${esc(monthName(mes))}.`);
+    }
     return;
   }
-  extPreview = { st, novas, mes };
+  const novas = [...novasE, ...novasS];
+  extPreview = { st, novas, nE: novasE.length, mes };
   $('toast').hidden = true;
   openExtratoPreview(r, repetidas);
 }
@@ -776,27 +786,36 @@ function extTotal() {
   const marc = [...$('sheet').querySelectorAll('input[name="ext"]:checked')].map(i => extPreview.novas[Number(i.value)]);
   return { marc, total: marc.reduce((s, x) => s + x.valor, 0) };
 }
+const marcadasTxt = n => `${n} ${n === 1 ? 'lançamento marcado' : 'lançamentos marcados'}`;
 function openExtratoPreview(r, repetidas) {
   const { st, novas, mes } = extPreview;
   const fmt = v => BRL.format(v); // valores reais aqui, para você conferir
   const total0 = novas.filter(x => x.marcado).reduce((s, x) => s + x.valor, 0);
-  const itens = novas.map((x, i) => `<label class="ext-item"><input type="checkbox" name="ext" value="${i}" ${x.marcado ? 'checked' : ''}>
-      <span class="ext-txt"><b>${esc(x.descricao)}</b><small>${esc(x.data.slice(8, 10) + '/' + x.data.slice(5, 7))} · ${esc(x.categoria)}${x.motivo ? ` · <span class="warn-txt">${esc(x.motivo)}</span>` : ''}</small></span>
-      <span class="num pos">${esc(fmt(x.valor))}</span></label>`).join('');
-  const ign = [r.saidas ? `${r.saidas} saída(s)` : '', r.outrosMeses ? `${r.outrosMeses} lançamento(s) de outros meses` : '', repetidas ? `${repetidas} entrada(s) já conferida(s) antes` : ''].filter(Boolean).join(', ');
+  const item = (x, i) => `<label class="ext-item${x.saida ? ' is-out' : ''}"><input type="checkbox" name="ext" value="${i}" ${x.marcado ? 'checked' : ''}>
+      <span class="ext-txt"><b>${esc(x.descricao)}</b><small>${esc(x.data.slice(8, 10) + '/' + x.data.slice(5, 7))}${x.saida ? '' : ' · ' + esc(x.categoria)}${x.motivo ? ` · <span class="warn-txt">${esc(x.motivo)}</span>` : ''}</small></span>
+      <span class="num ${x.saida ? 'muted' : 'pos'}">${x.saida ? '− ' : ''}${esc(fmt(x.valor))}</span></label>`;
+  const entradasHtml = novas.map((x, i) => (x.saida ? '' : item(x, i))).join('');
+  const saidasHtml = novas.map((x, i) => (x.saida ? item(x, i) : '')).join('');
+  const nS = novas.length - extPreview.nE;
+  const ign = [r.outrosMeses ? `${r.outrosMeses} lançamento(s) de outros meses` : '', repetidas ? `${repetidas} entrada(s) já conferida(s) antes` : ''].filter(Boolean).join(', ');
   openSheet({
     title: st.formato === 'PDF' ? 'Entradas do extrato (PDF)' : 'Entradas do extrato',
     submitLabel: 'Usar estas entradas',
     headLabel: 'Usar',
     body: `<div class="kpi ext-hero"><span class="label">Recebido em ${esc(monthName(mes))}${st.banco ? ' · ' + esc(st.banco) : ''}</span>
-        <span class="v num pos" id="extTotal">${esc(fmt(total0))}</span><small id="extCount">${novas.filter(x => x.marcado).length} de ${novas.length} entradas marcadas</small></div>
+        <span class="v num pos" id="extTotal">${esc(fmt(total0))}</span><small id="extCount">${esc(marcadasTxt(novas.filter(x => x.marcado).length))}</small></div>
+      ${extPreview.nE ? `<p class="sec-title">Entradas (${extPreview.nE})</p>
       <p class="note">Desmarque o que não é dinheiro novo, como transferência entre suas contas ou resgate de investimento.</p>
-      <div class="panel flush ext-list">${itens}</div>
+      <div class="panel flush ext-list">${entradasHtml}</div>`
+      : `<div class="nudge"><span>Não achei entradas em ${esc(monthName(mes))}, só saídas. Se alguma delas for dinheiro que você recebeu, marque abaixo.</span></div>`}
+      ${nS ? `<p class="sec-title">Lidas como saída (${nS}): não contam</p>
+      <p class="note">Se o app leu alguma entrada como saída, marque e ela passa a contar como dinheiro recebido.</p>
+      <div class="panel flush ext-list">${saidasHtml}</div>` : ''}
       ${data.renda > 0 ? `<label class="ext-item ext-renda"><input type="checkbox" id="extSemRenda" checked><span class="ext-txt"><b>O salário já está neste extrato</b><small>Não somar a renda fixa de ${esc(fmt(data.renda))} em ${esc(monthName(mes))}, para não contar duas vezes.</small></span></label>` : ''}
       ${ign ? `<p class="note">Ignorados: ${esc(ign)}.</p>` : ''}`,
     onSubmit() {
       const { marc, total } = extTotal();
-      if (!marc.length) { toast('Marque pelo menos uma entrada.'); return false; }
+      if (!marc.length) { toast('Marque pelo menos um lançamento.'); return false; }
       marc.forEach(x => data.lancamentos.push({ id: uid(), tipo: 'receita', descricao: x.descricao.slice(0, 120), valor: x.valor, data: x.data, categoria: x.categoria, origem: 'extrato', ref: x.ref }));
       const prev = data.extratos[mes];
       const marcRefs = new Set(marc.map(x => x.ref));

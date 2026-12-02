@@ -117,9 +117,16 @@ export function parsePdfLines(lines, { anoPadrao = new Date().getFullYear(), ign
       if (c !== null && d !== null && Math.abs(c - d) > 20) { cols = { c, d, s }; break; }
     }
   }
-  // o extrato marca saídas com "-"? então valor sem sinal é entrada
-  let negs = 0, poss = 0;
-  for (const l of lines) for (const m of l.text.matchAll(MONEY)) { const { sign } = parseMoneyToken(m[2]); if (sign < 0) negs++; else if (sign > 0) poss++; }
+  // o extrato marca as saídas com "-" nas linhas de lançamento? então valor sem sinal é entrada.
+  // (só linhas de lançamento: totais e resumos como "Total de saídas - 89,90" não contam)
+  let negs = 0;
+  for (const l of lines) {
+    const d = findDate(l.text, ctx);
+    const nt = norm(d ? l.text.slice(d.raw.length) : l.text).trim();
+    if (SKIP.test(nt) || /saldo/.test(nt.replace(/\s/g, '')) || /total|entradas|saidas|creditos|debitos/.test(nt) || FOOTER.test(l.text)) continue;
+    const m = l.text.match(MONEY);
+    if (m && parseMoneyToken(m[0].replace(/^[^\d+\-R]/, '')).sign < 0) negs++;
+  }
   const signedDoc = negs >= 1;
 
   const itens = [];
@@ -173,8 +180,8 @@ export function parsePdfLines(lines, { anoPadrao = new Date().getFullYear(), ign
 
     let s = sign, incerto = false;
     if (!s && colSign) s = colSign;
+    if (!s && signedDoc) s = 1;   // vale mais que um título "Saídas" perdido no resumo do topo
     if (!s && section) s = section;
-    if (!s && signedDoc) s = 1;
     if (!s) {
       if (IN_WORDS.test(nd) && !OUT_WORDS.test(nd)) { s = 1; incerto = 'palavra'; }  // "recebido", "crédito"…
       else if (OUT_WORDS.test(nd)) s = -1;

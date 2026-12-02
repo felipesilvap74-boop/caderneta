@@ -194,5 +194,7 @@ export function entradasDoMes(itens, mes) {
       : i.incerto === 'palavra' ? 'identificado pela descrição: confira' : '';
     return { ...i, marcado: !suspeito && !semSinal, motivo, categoria: sugerirCategoria(i.descricao) };
   });
-  return { entradas, saidas: doMes.length - entradas.length, outrosMeses: itens.length - doMes.length };
+  // saídas do mês também voltam, desmarcadas: se o app leu uma entrada como saída, dá para corrigir
+  const saidasLista = doMes.filter(i => i.valor < 0).map(i => ({ ...i, valor: Math.abs(i.valor), saida: true, marcado: false, motivo: '', categoria: sugerirCategoria(i.descricao) }));
+  return { entradas, saidasLista, saidas: saidasLista.length, outrosMeses: itens.length - doMes.length };
 }
