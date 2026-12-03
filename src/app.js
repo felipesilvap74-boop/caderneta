@@ -28,6 +28,8 @@ const plataforma = Capacitor.getPlatform(); // 'ios' | 'android' | 'web'
 const isAndroid = plataforma === 'android';
 const pareceIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isAndroid) document.documentElement.classList.add('android'); // ajustes de layout só do Android (ver style.css)
+// Android (app ou navegador): cartões sem desfoque, para não aparecer retângulo preto ao rolar (ver style.css)
+if (isAndroid || /Android/i.test(navigator.userAgent)) document.documentElement.classList.add('vidro-leve');
 const APARELHO = plataforma === 'ios' || (plataforma === 'web' && pareceIOS) ? 'iPhone' : 'celular';
 // onde liberar as notificações em cada sistema
 const ONDE_NOTIF = isAndroid ? 'Configurações do celular → Apps → Caderneta → Notificações' : 'Ajustes do iPhone → Caderneta → Notificações';

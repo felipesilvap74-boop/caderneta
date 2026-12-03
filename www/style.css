@@ -308,6 +308,15 @@ table.rep tfoot td{font-weight:750}
 @media (max-width:399px){h1{font-size:1.95rem}.month span{min-width:52px;font-size:.88rem}.top-inner{gap:6px}.eye{width:36px;height:36px}.month button{width:28px;height:28px}.tabbar button{font-size:.6rem}}
 @media (max-width:340px){#screenTitle{font-size:1.7rem}}
 
+/* ------------------------------------------------------------------ Android: vidro leve */
+/* Com muitos cartões desfocados numa tela que rola, o Android às vezes desenha retângulos pretos
+   por cima deles (falha de desenho do Chrome/WebView em alguns celulares). Lá os cartões ficam sem
+   desfoque (o fundo atrás deles já é liso, quase não muda nada) e o desfoque fica só no que flutua:
+   topo, barra de abas, botão + e folha de baixo. O fundo também deixa de ser maior que a tela. */
+:root.vidro-leve .panel,:root.vidro-leve .summary>div,:root.vidro-leve .kpi,:root.vidro-leve .table-wrap,:root.vidro-leve .ext-renda,
+:root.vidro-leve .filters button,:root.vidro-leve .btn,:root.vidro-leve .nudge{-webkit-backdrop-filter:none;backdrop-filter:none}
+:root.vidro-leve body::before{inset:0}
+
 /* ------------------------------------------------------------------ acessibilidade: sem transparência */
 @media (prefers-reduced-transparency: reduce){
   :root:root:root{--glass:var(--bg);--glass-strong:var(--bg);--glass-tint:var(--bg)} /* vale também no tema escuro */
