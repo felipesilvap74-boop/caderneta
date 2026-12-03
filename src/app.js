@@ -11,6 +11,7 @@ import { buildReminders } from './reminders.js';
 import { decodeBytes, parseStatement, entradasDoMes, ExtratoError } from './extrato.js';
 import { pdfLines, parsePdfLines } from './extrato-pdf.js';
 import { conciliar } from './conciliar.js';
+import { graficoSobra, graficoCategoria } from './graficos.js';
 
 // ---------------------------------------------------------------- constantes
 const KEY = 'caderneta_v1';
@@ -60,6 +61,7 @@ function monthName(m, style) {
   if (style === 'header') return cap(short) + ' ' + y;                 // Dez 2026
   return cap(dt.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })); // Dezembro de 2026
 }
+const nomeMes = m => cap(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleDateString('pt-BR', { month: 'long' })); // Novembro
 const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 const daysInMonth = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, 0).getDate(); };
 
@@ -67,7 +69,7 @@ const daysInMonth = m => { const [y, mo] = m.split('-').map(Number); return new 
 const defaultCats = () => DEFAULT_CATS.map(([nome, cor]) => ({ nome, cor }));
 const defaultPrefs = () => ({ ocultar: false, bio: false, tema: 'auto', lembretes: { on: false, dias: 1, hora: '09:00' } });
 const empty = () => ({
-  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, contas: [], lancamentos: [], metas: [], extratos: {},
+  versao: 1, renda: 0, limites: {}, fixos: [], pagos: {}, contas: [], lancamentos: [], metas: [], extratos: {}, fechamentos: {},
   categorias: defaultCats(), prefs: defaultPrefs(), ultimoBackup: null,
 });
 const num = v => (isFinite(Number(v)) ? Number(v) : 0);
@@ -110,6 +112,8 @@ function normalize(d) {
     lancamentos,
     // meses com extrato importado: { 'AAAA-MM': { banco, em, semRenda } }
     extratos: isObj(d.extratos) ? Object.fromEntries(Object.entries(d.extratos).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && isObj(v)).map(([k, v]) => [k, { banco: str(v.banco), em: str(v.em), semRenda: !!v.semRenda, ignorados: Array.isArray(v.ignorados) ? v.ignorados.filter(x => typeof x === 'string').slice(-800) : [], pagou: Array.isArray(v.pagou) ? v.pagou.filter(x => isObj(x) && typeof x.id === 'string' && (x.kind === 'fixa' || x.kind === 'avulsa')) : [] }])) : {},
+    // meses fechados: { 'AAAA-MM': { em, guardado, metaId, dispensado } }
+    fechamentos: isObj(d.fechamentos) ? Object.fromEntries(Object.entries(d.fechamentos).filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && isObj(v)).map(([k, v]) => [k, { em: str(v.em), guardado: num(v.guardado), metaId: str(v.metaId) || null, dispensado: !!v.dispensado }])) : {},
     metas: (Array.isArray(d.metas) ? d.metas : []).filter(isObj).map(g => ({
       id: str(g.id) || uid(), nome: str(g.nome), alvo: num(g.alvo), guardado: Math.max(0, num(g.guardado)),
       prazo: /^\d{4}-\d{2}$/.test(g.prazo) ? g.prazo : null,
@@ -130,7 +134,10 @@ function normPrefs(p) {
 }
 
 let data = empty();
-const ui = { month: thisMonth(), tab: 'resumo', txFilter: 'todos' };
+let avisarCarregado; const carregado = new Promise(r => { avisarCarregado = r; }); // dados lidos do aparelho
+const ui = { month: thisMonth(), tab: 'resumo', txFilter: 'todos', hist: 'barras', range: 6, catEvo: null };
+try { const g = JSON.parse(localStorage.getItem('caderneta_graficos') || '{}'); if ([6, 12].includes(g.range)) ui.range = g.range; if (['barras', 'sobra'].includes(g.hist)) ui.hist = g.hist; } catch { /* sem localStorage */ }
+const lembrarGraficos = () => { try { localStorage.setItem('caderneta_graficos', JSON.stringify({ range: ui.range, hist: ui.hist })); } catch { /* sem localStorage */ } };
 const narrow = window.matchMedia('(max-width: 399px)');
 
 const catNames = () => data.categorias.map(c => c.nome);
@@ -231,7 +238,7 @@ function render() {
 
   const c = calc(ui.month);
   renderSummary(c);
-  if (ui.tab === 'resumo') { renderInstall(); renderNudge(); renderDonut(c); renderCompare(c); renderLimits(c); renderUpcoming(c); renderHistory(); }
+  if (ui.tab === 'resumo') { renderInstall(); renderFechaNudge(); renderNudge(); renderDonut(c); renderCompare(c); renderLimits(c); renderUpcoming(c); renderHistory(); renderCatEvo(); }
   if (ui.tab === 'contas') renderContas(c);
   if (ui.tab === 'lancamentos') renderTx();
   if (ui.tab === 'metas') renderGoals();
@@ -425,27 +432,161 @@ function renderGoals() {
   }).join('');
 }
 
+// meses do gráfico: os últimos 6 ou 12 até o mês escolhido, a partir do primeiro mês com registros
+function mesesGrafico() {
+  const ini = inicio(), out = [];
+  for (let i = ui.range - 1; i >= 0; i--) { const m = shiftMonth(ui.month, -i); if (m >= ini) out.push(m); }
+  return out;
+}
+const rotuloMes = m => (ui.range > 6 ? nomeMes(m).slice(0, 3) : monthName(m, 'short'));
+function periodoTxt(meses) {
+  const a = meses[0], b = meses[meses.length - 1];
+  const fmt = m => `${nomeMes(m).slice(0, 3)}/${m.slice(2, 4)}`;
+  return meses.length > 1 ? `${fmt(a)} a ${fmt(b)}` : fmt(b);
+}
 function renderHistory() {
-  const months = [];
-  for (let i = 5; i >= 0; i--) months.push(shiftMonth(ui.month, -i));
-  const ini = inicio();
-  const rows = months.map(m => {
-    if (m < ini) return { m, ent: 0, gas: 0 };
-    const c = calc(m); return { m, ent: c.entradas, gas: c.gastos };
-  });
-  const max = Math.max(1, ...rows.map(r => Math.max(r.ent, r.gas)));
+  document.querySelectorAll('[data-act="range"]').forEach(b => b.classList.toggle('on', Number(b.dataset.n) === ui.range));
+  document.querySelectorAll('[data-act="histMode"]').forEach(b => b.classList.toggle('on', b.dataset.m === ui.hist));
+  const meses = mesesGrafico();
+  const rows = meses.map(m => { const c = calc(m); return { m, ent: c.entradas, gas: c.gastos, sobra: c.sobra }; });
   if (!rows.some(r => r.ent || r.gas)) { $('history').innerHTML = '<div class="empty">O histórico aparece aqui conforme você usa o app.</div>'; return; }
-  const W = 320, H = 150, top = 10, bottom = 24, left = 4, colW = (W - left) / 6, bw = 14, ch = H - top - bottom;
+  if (ui.hist === 'sobra') {
+    const pontos = rows.map(r => ({ rotulo: rotuloMes(r.m), valor: r.sobra, atual: r.m === ui.month, parcial: r.m === thisMonth() }));
+    const pos = rows.filter(r => r.sobra >= 0).length;
+    const ult = rows[rows.length - 1].m;
+    $('history').innerHTML = graficoSobra(pontos, { fmt: money, oculto: data.prefs.ocultar, id: 'hs' })
+      + `<p class="chart-cap">${esc(periodoTxt(meses))} · sobrou dinheiro em ${pos} de ${rows.length} ${rows.length === 1 ? 'mês' : 'meses'}${ult === thisMonth() && rows.length > 1 ? ` · tracejado: ${esc(nomeMes(ult).toLowerCase())} até agora` : ''}</p>`;
+    return;
+  }
+  const max = Math.max(1, ...rows.map(r => Math.max(r.ent, r.gas)));
+  const n = rows.length;
+  const W = 320, H = 150, top = 10, bottom = 24, left = 4, colW = (W - left) / n, bw = Math.min(14, colW * 0.32), ch = H - top - bottom;
   const bars = rows.map((r, i) => {
     const x = left + i * colW + colW / 2;
     const he = r.ent / max * ch, hg = r.gas / max * ch;
     const cur = r.m === ui.month;
     return `<rect x="${x - bw - 1}" y="${top + ch - he}" width="${bw}" height="${Math.max(he, 0)}" rx="3" fill="var(--accent)" opacity="${cur ? 1 : 0.55}"></rect>
       <rect x="${x + 1}" y="${top + ch - hg}" width="${bw}" height="${Math.max(hg, 0)}" rx="3" fill="${r.gas > r.ent ? 'var(--bad)' : 'var(--c3)'}" opacity="${cur ? 1 : 0.55}"></rect>
-      <text x="${x}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${cur ? 'var(--ink)' : 'var(--muted)'}" font-weight="${cur ? 700 : 400}">${esc(monthName(r.m, 'short'))}</text>`;
+      <text x="${x}" y="${H - 6}" text-anchor="middle" font-size="${n > 6 ? 10 : 11}" fill="${cur ? 'var(--ink)' : 'var(--muted)'}" font-weight="${cur ? 700 : 400}">${esc(rotuloMes(r.m))}</text>`;
   }).join('');
-  $('history').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas e gastos dos últimos 6 meses"><line x1="0" x2="${W}" y1="${top + ch}" y2="${top + ch}" stroke="var(--line)"></line>${bars}</svg>
-    <div class="alloc-legend" style="margin:6px 0 0"><span><span class="dot" style="background:var(--accent)"></span>Entradas</span><span><span class="dot" style="background:var(--c3)"></span>Gastos</span><span><span class="dot" style="background:var(--bad)"></span>Gastos acima das entradas</span></div>`;
+  $('history').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas e gastos por mês"><line x1="0" x2="${W}" y1="${top + ch}" y2="${top + ch}" stroke="var(--line)"></line>${bars}</svg>
+    <div class="alloc-legend" style="margin:6px 0 0"><span><span class="dot" style="background:var(--accent)"></span>Entradas</span><span><span class="dot" style="background:var(--c3)"></span>Gastos</span><span><span class="dot" style="background:var(--bad)"></span>Gastos acima das entradas</span></div>
+    <p class="chart-cap">${esc(periodoTxt(meses))}</p>`;
+}
+
+// evolução de uma categoria ao longo dos meses
+function renderCatEvo() {
+  const meses = mesesGrafico();
+  const porMes = meses.map(m => calc(m).porCat);
+  const totais = {};
+  porMes.forEach(pc => Object.entries(pc).forEach(([k, v]) => { totais[k] = (totais[k] || 0) + v; }));
+  const cats = Object.keys(totais).filter(k => totais[k] > 0).sort((a, b) => totais[b] - totais[a]);
+  const sel = $('catEvoSel');
+  if (!cats.length) { sel.hidden = true; $('catEvo').innerHTML = '<div class="empty">Quando você tiver gastos, dá para ver aqui como cada categoria muda de um mês para o outro.</div>'; return; }
+  sel.hidden = false;
+  if (!cats.includes(ui.catEvo)) {
+    const doMes = porMes[porMes.length - 1] || {};
+    ui.catEvo = cats.slice().sort((a, b) => (doMes[b] || 0) - (doMes[a] || 0))[0];
+  }
+  sel.innerHTML = cats.map(k => `<option ${k === ui.catEvo ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  const k = ui.catEvo;
+  const pontos = meses.map((m, i) => ({ rotulo: rotuloMes(m), valor: porMes[i][k] || 0, atual: m === ui.month }));
+  // média dos meses anteriores ao escolhido (o último do gráfico)
+  const antes = pontos.slice(0, -1);
+  const media = antes.length ? antes.reduce((a, p) => a + p.valor, 0) / antes.length : 0;
+  const atual = pontos[pontos.length - 1];
+  const andamento = ui.month === thisMonth();
+  let comp = '';
+  if (antes.length && media > 0) {
+    const d = delta(atual.valor, media);
+    if (d.cls === 'up') comp = `<span class="delta up">${andamento ? 'já ' : ''}${esc(d.txt)} acima</span>`;
+    else if (!andamento) comp = d.cls === 'down' ? `<span class="delta down">${esc(d.txt)} abaixo</span>` : '<span class="delta flat">na média</span>';
+  }
+  $('catEvo').innerHTML = graficoCategoria(pontos, { media, cor: catColor(k), fmt: money, oculto: data.prefs.ocultar })
+    + `<p class="chart-cap">${esc(nomeMes(ui.month))}${andamento ? ' até agora' : ''}: <b class="num">${esc(money(atual.valor))}</b>${antes.length ? ` · média dos ${antes.length === 1 ? 'mês anterior' : `${antes.length} meses anteriores`}: ${esc(money(media))}` : ''} ${comp}</p>`;
+}
+
+// ---------------------------------------------------------------- fechar o mês
+// mês para fechar: o anterior (se ainda não foi fechado) ou o atual, no último dia
+function mesParaFechar() {
+  const tm = thisMonth(), prev = shiftMonth(tm, -1);
+  const temDados = m => m >= inicio() && (() => { const c = calc(m); return c.entradas > 0 || c.gastos > 0; })();
+  if (!data.fechamentos[prev] && temDados(prev)) return { m: prev, ultimoDia: false };
+  if (new Date().getDate() === daysInMonth(tm) && !data.fechamentos[tm] && temDados(tm)) return { m: tm, ultimoDia: true };
+  return null;
+}
+function renderFechaNudge() {
+  const el = $('fechaNudge');
+  const f = mesParaFechar();
+  if (!f || (ui.month !== thisMonth() && ui.month !== f.m)) { el.innerHTML = ''; return; }
+  const txt = f.ultimoDia ? `<b>Hoje é o último dia de ${esc(nomeMes(f.m))}.</b> Feche o mês e guarde a sobra numa meta.`
+    : `<b>${esc(nomeMes(f.m))} terminou.</b> Veja como foi o mês e guarde a sobra numa meta.`;
+  el.innerHTML = `<div class="nudge fecha"><span>${txt}</span><div class="btn-row"><button class="btn small primary" data-act="openFechamento" data-m="${f.m}">Ver fechamento</button><button class="btn small" data-act="dispensarFechamento" data-m="${f.m}">Agora não</button></div></div>`;
+}
+function openFechamento(m) {
+  const c = calc(m);
+  const prevM = shiftMonth(m, -1);
+  const p = prevM >= inicio() ? calc(prevM) : null;
+  const f = data.fechamentos[m];
+  const taxa = c.entradas > 0 ? c.sobra / c.entradas : null;
+  const fraseSobra = c.entradas <= 0 && c.gastos <= 0 ? 'Nenhum registro neste mês.'
+    : c.sobra >= 0 ? (taxa !== null ? `Sobraram ${pctFmt(taxa)} do que entrou.` : 'Sem entradas registradas.')
+    : `Você gastou ${money(-c.sobra)} a mais do que entrou.`;
+  const kpi = (t, v, s, cls = '') => `<div class="kpi"><span class="label">${esc(t)}</span><span class="v num ${cls}">${esc(v)}</span><small>${s}</small></div>`;
+  const vsAnt = (cur, ant, maisEhBom) => {
+    if (!p) return 'sem mês anterior';
+    const d = delta(cur, ant);
+    const bom = d.cls === 'flat' ? 'flat' : (d.cls === 'up') === maisEhBom ? 'down' : 'up';
+    return `<span class="delta ${bom}">${esc(d.txt)}</span> vs ${esc(nomeMes(prevM).slice(0, 3))}`;
+  };
+  const top = Object.entries(c.porCat).filter(e => e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const topHtml = top.length ? `<p class="sec-title">Onde mais gastou</p><div class="panel"><div class="cat-list">${top.map(([k, v]) => {
+    const d = p ? delta(v, p.porCat[k] || 0) : null;
+    return `<div class="cat-item"><div class="cat-top"><span><span class="dot" style="background:${catColor(k)}"></span>${esc(k)}</span><span class="num">${esc(money(v))} ${d && d.cls !== 'flat' ? `<span class="delta ${d.cls}">${esc(d.txt)}</span>` : ''}</span></div><div class="bar"><i style="width:${(v / top[0][1] * 100).toFixed(1)}%;background:${catColor(k)}"></i></div></div>`;
+  }).join('')}</div></div>` : '';
+  const abertas = c.contas.filter(b => !b.pago);
+  const contasHtml = abertas.length ? `<div class="nudge"><span>${abertas.length} conta${abertas.length === 1 ? '' : 's'} sem marcar como paga: ${esc(abertas.slice(0, 3).map(b => b.nome).join(', '))}${abertas.length > 3 ? '…' : ''}</span><button type="button" class="btn small" data-act="verContasMes" data-m="${m}">Ver</button></div>` : '';
+  const fechado = !!(f && !f.dispensado), jaGuardou = !!(f && f.guardado > 0);
+  const quando = f ? new Date(f.em).toLocaleDateString('pt-BR', { day: 'numeric', month: 'numeric' }) : '';
+  const metaUsada = jaGuardou ? data.metas.find(g => g.id === f.metaId) : null;
+  const podeGuardar = !jaGuardou && c.sobra > 0 && data.metas.length > 0;
+  let status = '', guardar = '';
+  if (jaGuardou) status = `<div class="nudge ok"><span>✓ Mês fechado em ${esc(quando)}: <b class="num">${esc(money(f.guardado))}</b> guardado${metaUsada ? ` em <b>${esc(metaUsada.nome)}</b>` : ''}.</span></div>`;
+  else if (fechado) status = `<div class="nudge ok"><span>✓ Mês fechado em ${esc(quando)}${c.sobra > 0 ? ', sem guardar a sobra' : ''}.</span></div>`;
+  if (podeGuardar) {
+    const sug = data.metas.slice().sort((x, y) => (x.prazo || '9999').localeCompare(y.prazo || '9999')).find(g => g.guardado < g.alvo) || data.metas[0];
+    guardar = `<p class="sec-title">Guardar a sobra</p>
+      <label for="fcMeta">Em qual meta<select id="fcMeta">${data.metas.map(g => `<option value="${esc(g.id)}" ${g.id === sug.id ? 'selected' : ''}>${esc(g.nome)} (${esc(money(g.guardado))} de ${esc(money(g.alvo))})</option>`).join('')}</select></label>
+      <label for="fcValor">Quanto guardar (R$)<input id="fcValor" inputmode="decimal" value="${esc(fmtInput(Math.round(c.sobra * 100) / 100))}"></label>`;
+  } else if (!jaGuardou && c.sobra > 0) {
+    guardar = `<div class="nudge"><span>Crie uma meta (reserva, viagem…) para guardar a sobra de ${esc(money(c.sobra))}.</span><button type="button" class="btn small primary" data-act="novaMetaFecha">Criar meta</button></div>`;
+  } else if (!jaGuardou && (c.entradas > 0 || c.gastos > 0)) {
+    guardar = '<p class="note">Sem sobra para guardar neste mês. As categorias acima mostram por onde começar a economizar.</p>';
+  }
+  const corpo = `${status}<div class="kpi fecha-hero"><span class="label">Sobra de ${esc(nomeMes(m))}</span><span class="v num ${c.sobra < 0 ? 'neg' : 'pos'}">${esc(money(c.sobra))}</span><small>${esc(fraseSobra)}</small></div>
+    <div class="kpis">
+      ${kpi('Entradas', money(c.entradas), vsAnt(c.entradas, p ? p.entradas : 0, true))}
+      ${kpi('Gastos', money(c.gastos), vsAnt(c.gastos, p ? p.gastos : 0, false))}
+    </div>
+    ${topHtml}${contasHtml}${guardar}`;
+  const titulo = `Fechamento de ${nomeMes(m)}`;
+  const btnFechar = rotulo => `<button type="button" class="btn block" data-act="fecharSemGuardar" data-m="${m}">${rotulo}</button>`;
+  if (!podeGuardar) { openSheet({ title: titulo, readOnly: true, body: corpo + (fechado ? '' : btnFechar('Fechar o mês')) }); return; }
+  openSheet({
+    title: titulo,
+    submitLabel: 'Guardar na meta',
+    headLabel: 'Guardar',
+    body: corpo + (fechado ? '' : `<div class="danger-zone">${btnFechar('Fechar sem guardar')}</div>`),
+    onSubmit() {
+      const v = parseMoney(val('fcValor'));
+      const meta = data.metas.find(g => g.id === val('fcMeta'));
+      if (!meta) { toast('Escolha a meta.'); return false; }
+      if (!(v > 0)) { toast('Informe um valor maior que zero.'); return false; }
+      meta.guardado = Math.round((meta.guardado + v) * 100) / 100;
+      data.fechamentos[m] = { em: new Date().toISOString(), guardado: v, metaId: meta.id, dispensado: false };
+      commit(); toast(`${money(v)} guardado em ${meta.nome}`);
+    },
+  });
 }
 
 function renderSettings() {
@@ -904,6 +1045,13 @@ async function scheduleReminders() {
     const bills = [tm, shiftMonth(tm, 1), shiftMonth(tm, 2)].flatMap(contasDoMes); // próximos 3 meses
     const list = buildReminders(bills, { ...data.prefs.lembretes, ocultar: data.prefs.ocultar, fmt: v => BRL.format(v) });
     const notifications = list.map((n, i) => ({ id: 1000 + i, title: n.title, body: n.body, schedule: { at: n.at }, extra: { tab: 'contas' } }));
+    const [hh, mi] = data.prefs.lembretes.hora.split(':').map(Number);
+    [tm, shiftMonth(tm, 1), shiftMonth(tm, 2)].forEach((m, i) => {
+      const at = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, daysInMonth(m), hh, mi);
+      if (at.getTime() > Date.now() + 30000 && !data.fechamentos[m]) {
+        notifications.push({ id: 900 + i, title: `Último dia de ${nomeMes(m)}`, body: 'Veja o fechamento do mês e guarde a sobra numa meta.', schedule: { at }, extra: { acao: 'fechamento', mes: m } });
+      }
+    });
     if (notifications.length) await LocalNotifications.schedule({ notifications });
     reminders.count = notifications.length;
     const perm = await LocalNotifications.checkPermissions();
@@ -932,7 +1080,10 @@ async function testReminder() {
   toast('Lembrete de teste em 5 segundos');
 }
 if (isNative) {
-  LocalNotifications.addListener('localNotificationActionPerformed', () => setTab('contas'));
+  LocalNotifications.addListener('localNotificationActionPerformed', ev => {
+    const ex = (ev && ev.notification && ev.notification.extra) || {};
+    carregado.then(() => { if (ex.acao === 'fechamento') { setTab('resumo'); openFechamento(ex.mes || thisMonth()); } else setTab('contas'); });
+  });
   App.addListener('appStateChange', ({ isActive }) => { if (isActive) { render(); scheduleSoon(); } }); // virou o dia/mês: atualiza
 }
 $('remSwitch').onclick = () => toggleReminders();
@@ -1125,6 +1276,7 @@ function openReport() {
       <p class="sec-title">Médias dos meses anteriores</p>${avgBlock}
       <p class="sec-title">Por categoria</p>${table}
       <p class="note">▲ gastou mais que no mês anterior · ▼ gastou menos.</p>
+      ${m <= thisMonth() ? `<button type="button" class="btn block primary" data-act="openFechamento" data-m="${m}">Fechamento do mês</button>` : ''}
       <button type="button" class="btn block" data-act="exportExcel">Exportar tudo para Excel</button>`,
   });
 }
@@ -1278,6 +1430,7 @@ if (isNative) {
   });
 }
 $('unlockBtn').onclick = () => unlock();
+$('catEvoSel').addEventListener('change', e => { ui.catEvo = e.target.value; renderCatEvo(); });
 if (isAndroid) {
   App.addListener('backButton', () => {
     if (!$('lock').hidden) { App.minimizeApp(); return; }
@@ -1375,6 +1528,13 @@ document.addEventListener('click', e => {
     case 'editCat': openCat(i); break;
     case 'delCat': if (confirmTap(b, 'Toque de novo para excluir')) deleteCat(i); break;
     case 'openReport': openReport(); break;
+    case 'range': ui.range = Number(b.dataset.n) === 12 ? 12 : 6; lembrarGraficos(); renderHistory(); renderCatEvo(); break;
+    case 'histMode': ui.hist = b.dataset.m === 'sobra' ? 'sobra' : 'barras'; lembrarGraficos(); renderHistory(); break;
+    case 'openFechamento': closeSheet(); openFechamento(b.dataset.m); break;
+    case 'dispensarFechamento': data.fechamentos[b.dataset.m] = { em: new Date().toISOString(), guardado: 0, metaId: null, dispensado: true }; commit(); toast('Tudo bem. O fechamento continua no Relatório.'); break;
+    case 'fecharSemGuardar': if (!data.fechamentos[b.dataset.m] || data.fechamentos[b.dataset.m].dispensado) data.fechamentos[b.dataset.m] = { em: new Date().toISOString(), guardado: 0, metaId: null, dispensado: false }; closeSheet(); commit(); toast(`${nomeMes(b.dataset.m)} fechado`); break;
+    case 'verContasMes': closeSheet(); ui.month = b.dataset.m; setTab('contas'); break;
+    case 'novaMetaFecha': closeSheet(); setTab('metas'); openGoal(null); break;
     case 'exportExcel': exportExcel(); break;
     case 'exportBackup': exportBackup(); break;
     case 'importBackup': $('importFile').click(); break;
@@ -1400,6 +1560,7 @@ if (!isNative) {
 (async function start() {
   render();
   await load();
+  avisarCarregado();
   applyTheme();
   if (isNative) await checkBio();
   if (data.prefs.bio && isNative) { lockState.locked = true; showLock(); }

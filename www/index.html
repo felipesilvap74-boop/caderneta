@@ -40,6 +40,7 @@
   <!-- RESUMO -->
   <section class="view" id="view-resumo">
     <div id="installNudge"></div>
+    <div id="fechaNudge"></div>
     <div class="summary">
       <div><span class="label">Entradas</span><span class="big num" id="sumIn">R$ 0,00</span><span class="sub" id="sumInSub"></span></div>
       <div><span class="label">Contas</span><span class="big num" id="sumFix">R$ 0,00</span><span class="sub" id="sumFixSub"></span></div>
@@ -68,8 +69,16 @@
       <div class="rows" id="upcoming"></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h2>Últimos 6 meses</h2></div>
+      <div class="panel-head"><h2>Histórico</h2>
+        <div class="filters mini" role="group" aria-label="Período"><button data-act="range" data-n="6">6 meses</button><button data-act="range" data-n="12">12 meses</button></div>
+      </div>
+      <div class="filters mini" role="group" aria-label="Gráfico"><button data-act="histMode" data-m="barras">Entradas × gastos</button><button data-act="histMode" data-m="sobra">Sobra</button></div>
       <div id="history"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Evolução por categoria</h2></div>
+      <select id="catEvoSel" class="sel-pill" aria-label="Categoria"></select>
+      <div id="catEvo"></div>
     </div>
   </section>
 

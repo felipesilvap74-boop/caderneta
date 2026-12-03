@@ -331,3 +331,19 @@ body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(var(--
 /* versão pelo link: aviso para adicionar à Tela de Início */
 .nudge.install{align-items:flex-start;line-height:1.4}
 .share-ico{display:inline-block;font-size:1.05em;line-height:1;transform:translateY(1px)}
+
+/* gráficos: seletores pequenos, legenda e categoria */
+.filters.mini{flex-wrap:wrap;gap:6px}
+.filters.mini button{padding:5px 12px;font-size:.8rem}
+.panel-head .filters.mini{flex:0 0 auto}
+.sel-pill{width:auto;max-width:100%;align-self:flex-start;padding:6px 30px 6px 12px;font-size:14px;border-radius:999px;min-height:0;background-position:calc(100% - 15px) 52%,calc(100% - 10px) 52%}
+.chart-cap{margin:4px 2px 0;font-size:.82rem;color:var(--muted);line-height:1.5}
+.chart-cap b{color:var(--ink)}
+#history svg,#catEvo svg{width:100%;height:auto;display:block;overflow:visible}
+
+/* fechamento do mês */
+.nudge.fecha{flex-direction:column;align-items:stretch;gap:10px;background:var(--glass-shine),color-mix(in srgb,var(--accent) 16%,var(--glass))}
+.fecha-hero{align-items:center;text-align:center;padding:18px 16px;margin-bottom:10px}
+.nudge.ok{background:var(--glass-shine),color-mix(in srgb,var(--ok) 14%,var(--glass))}
+.fecha-hero .v{font-size:2.2rem;letter-spacing:-.02em}
+.fecha-hero small{font-size:.86rem}
