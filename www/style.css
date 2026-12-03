@@ -178,6 +178,13 @@ main{padding-top:calc(var(--safe-t) + var(--header-h) + 2px);padding-bottom:calc
 .goals{display:flex;flex-direction:column;gap:14px}
 .goal .pct{font-size:2rem;font-weight:800;line-height:1.05;letter-spacing:-.02em}
 .goal .meta-line{display:flex;justify-content:space-between;gap:8px;font-size:.86rem;flex-wrap:wrap}
+/* movimentações da meta (mesmo estilo das linhas do Extrato) */
+.goal .movs{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:2px}
+.goal .movs-head{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:.74rem;text-transform:uppercase;letter-spacing:.07em;font-weight:750;color:var(--muted)}
+.goal .movs-head .link{text-transform:none;letter-spacing:0;font-size:.86rem;padding:0}
+.goal .movs .row{min-height:52px;padding:11px 0}
+.goal .movs-vazio{font-size:.8rem;border-top:1px solid var(--line);padding-top:12px}
+.row.is-base .name b{color:var(--muted);font-weight:600}
 
 /* ------------------------------------------------------------------ barra de abas flutuante + botão + */
 .tabbar{position:fixed;z-index:20;left:max(14px,calc(var(--safe-l) + 14px));right:calc(max(14px,calc(var(--safe-r) + 14px)) + var(--tab-h) + 10px);bottom:var(--tab-gap);height:var(--tab-h);

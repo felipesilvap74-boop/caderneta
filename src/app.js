@@ -119,6 +119,12 @@ function normalize(d) {
     metas: (Array.isArray(d.metas) ? d.metas : []).filter(isObj).map(g => ({
       id: str(g.id) || uid(), nome: str(g.nome), alvo: num(g.alvo), guardado: Math.max(0, num(g.guardado)),
       prazo: /^\d{4}-\d{2}$/.test(g.prazo) ? g.prazo : null,
+      // histórico de "Guardar" e "Retirar": { id, tipo: 'guardar'|'retirar', valor, data, descricao, origem, mes }
+      movs: (Array.isArray(g.movs) ? g.movs : []).filter(isObj).map(x => ({
+        id: str(x.id) || uid(), tipo: x.tipo === 'retirar' ? 'retirar' : 'guardar', valor: Math.abs(num(x.valor)),
+        data: /^\d{4}-\d{2}-\d{2}$/.test(x.data) ? x.data : todayISO(), descricao: str(x.descricao).slice(0, 80),
+        origem: ['fechamento', 'ajuste', 'inicial'].includes(x.origem) ? x.origem : null, mes: /^\d{4}-\d{2}$/.test(x.mes) ? x.mes : null,
+      })).filter(x => x.valor > 0),
     })),
     categorias,
     prefs: normPrefs(isObj(d.prefs) ? d.prefs : {}),
@@ -430,8 +436,58 @@ function renderGoals() {
       <div class="bar"><i style="width:${pct * 100}%;background:var(--accent)"></i></div>
       <div class="meta-line"><span class="num">${esc(money(g.guardado))} <span class="muted">de ${esc(money(g.alvo))}</span></span><span>${line}</span></div>
       <div class="btn-row"><button class="btn small primary" data-act="deposit" data-id="${esc(g.id)}">Guardar</button><button class="btn small" data-act="withdraw" data-id="${esc(g.id)}">Retirar</button><button class="link" data-act="editGoal" data-id="${esc(g.id)}" style="margin-left:auto">Editar</button></div>
+      ${movsDoCartao(g)}
     </div>`;
   }).join('');
+}
+
+// ---------------------------------------------------------------- movimentações das metas
+const r2 = v => Math.round(v * 100) / 100;
+const sinalMov = x => (x.tipo === 'retirar' ? -x.valor : x.valor);
+// mais recentes primeiro (no mesmo dia, a última registrada primeiro)
+const movsOrdenadas = g => g.movs.map((x, i) => ({ x, i })).sort((a, b) => b.x.data.localeCompare(a.x.data) || b.i - a.i).map(o => o.x);
+// o que já estava guardado antes do histórico começar (metas criadas antes desta versão)
+const antesDoHistorico = g => r2(g.guardado - g.movs.reduce((a, x) => a + sinalMov(x), 0));
+function movRow(g, x) {
+  const d = x.data.split('-').reverse().slice(0, 2).join('/');
+  const guardar = x.tipo === 'guardar';
+  const chip = x.origem === 'fechamento' ? ' <span class="chip">fechamento</span>' : x.origem === 'ajuste' ? ' <span class="chip">ajuste</span>' : '';
+  return `<div class="row tappable" data-act="editMov" data-id="${esc(g.id)}" data-mov="${esc(x.id)}"><span class="dot" style="background:${guardar ? 'var(--ok)' : 'var(--bad)'};width:12px;height:12px;margin:0"></span>
+    <button class="name" data-act="editMov" data-id="${esc(g.id)}" data-mov="${esc(x.id)}"><b>${esc(x.descricao || (guardar ? 'Dinheiro guardado' : 'Dinheiro retirado'))}</b><small><span class="num">${esc(d)}</span>${x.descricao ? ` · ${guardar ? 'guardado' : 'retirado'}` : ''}</small>${chip}</button>
+    <div class="amount num ${guardar ? 'pos' : ''}">${guardar ? '+' : '−'} ${esc(money(x.valor))}</div><span class="chev" aria-hidden="true">›</span></div>`;
+}
+const antesRow = v => `<div class="row is-base"><span class="dot" style="background:var(--muted);opacity:.45;width:12px;height:12px;margin:0"></span><div class="name"><b>Já estava guardado</b><small>antes do histórico</small></div><div class="amount num muted">${esc(money(v))}</div></div>`;
+function movsDoCartao(g) {
+  const movs = movsOrdenadas(g);
+  if (!movs.length) return '<p class="note movs-vazio">Quando você guardar ou retirar, a movimentação aparece aqui.</p>';
+  const antes = antesDoHistorico(g);
+  return `<div class="movs"><div class="movs-head"><span>Movimentações</span>${movs.length > 3 ? `<button class="link" data-act="verMovs" data-id="${esc(g.id)}">Ver todas (${movs.length})</button>` : ''}</div>
+    <div class="rows">${movs.slice(0, 3).map(x => movRow(g, x)).join('')}${movs.length <= 3 && antes > 0.004 ? antesRow(antes) : ''}</div></div>`;
+}
+function openMovs(g) {
+  const porMes = {};
+  movsOrdenadas(g).forEach(x => { (porMes[x.data.slice(0, 7)] = porMes[x.data.slice(0, 7)] || []).push(x); });
+  const grupos = Object.keys(porMes).sort().reverse().map(m => {
+    const liq = r2(porMes[m].reduce((a, x) => a + sinalMov(x), 0));
+    return `<div class="group"><div class="group-head"><span>${esc(monthName(m))}</span><span class="num">${liq >= 0 ? '+' : '−'} ${esc(money(Math.abs(liq)))}</span></div><div class="panel flush"><div class="rows">${porMes[m].map(x => movRow(g, x)).join('')}</div></div></div>`;
+  }).join('');
+  const antes = antesDoHistorico(g);
+  openSheet({
+    title: g.nome, readOnly: true,
+    body: `<p class="note">Guardado: <b class="num">${esc(money(g.guardado))}</b> de ${esc(money(g.alvo))}. Toque numa movimentação para editar ou excluir.</p>${grupos}
+      ${antes > 0.004 ? `<div class="panel flush"><div class="rows">${antesRow(antes)}</div></div>` : ''}`,
+  });
+}
+function removerMov(gid, mid) {
+  const meta = data.metas.find(x => x.id === gid);
+  const x = meta && meta.movs.find(y => y.id === mid);
+  if (!x) return;
+  const saldo = r2(meta.guardado - sinalMov(x));
+  if (saldo < -0.004) { toast(`Não dá para excluir: a meta ficaria negativa em ${money(-saldo)}. Exclua antes a retirada.`); return; }
+  meta.guardado = Math.max(0, saldo);
+  meta.movs = meta.movs.filter(y => y.id !== mid);
+  if (x.origem === 'fechamento' && x.mes && data.fechamentos[x.mes]) data.fechamentos[x.mes] = { ...data.fechamentos[x.mes], guardado: 0, metaId: null };
+  closeSheet(); commit(); toast('Movimentação excluída');
 }
 
 // meses do gráfico: os últimos 6 ou 12 até o mês escolhido, a partir do primeiro mês com registros
@@ -584,7 +640,8 @@ function openFechamento(m) {
       const meta = data.metas.find(g => g.id === val('fcMeta'));
       if (!meta) { toast('Escolha a meta.'); return false; }
       if (!(v > 0)) { toast('Informe um valor maior que zero.'); return false; }
-      meta.guardado = Math.round((meta.guardado + v) * 100) / 100;
+      meta.guardado = r2(meta.guardado + v);
+      meta.movs.push({ id: uid(), tipo: 'guardar', valor: r2(v), data: todayISO(), descricao: `Sobra de ${nomeMes(m).toLowerCase()}`, origem: 'fechamento', mes: m });
       data.fechamentos[m] = { em: new Date().toISOString(), guardado: v, metaId: meta.id, dispensado: false };
       commit(); toast(`${money(v)} guardado em ${meta.nome}`);
     },
@@ -749,6 +806,11 @@ $('sheet').addEventListener('change', e => {
     $('kNome').placeholder = fixa ? 'Aluguel, internet…' : 'IPVA, boleto da loja…';
   }
   if (e.target.name === 'tTipo') { $('tCat').innerHTML = options(e.target.value === 'despesa' ? catNames() : INCOME_CATS); }
+  if (e.target.name === 'mTipo') {
+    const t = e.target.value === 'retirar' ? 'retirar' : 'guardar';
+    if ($('mDesc')) $('mDesc').placeholder = PH_MOV[t];
+    if (!$('mEdit')) $('sheet').querySelectorAll('button[type="submit"]').forEach(btn => { btn.textContent = t === 'guardar' ? 'Guardar' : 'Retirar'; });
+  }
 });
 
 // ---------------------------------------------------------------- contas a vencer
@@ -1112,26 +1174,58 @@ function openGoal(g) {
       const guardado = parseMoney(val('gGuardado')) || 0;
       if (!nome) { toast('Dê um nome para a meta.'); return false; }
       if (!(alvo > 0)) { toast('Informe o valor alvo.'); return false; }
-      const fields = { nome, alvo, guardado: Math.max(0, guardado), prazo: val('gPrazo') || null };
-      if (g) Object.assign(data.metas.find(x => x.id === g.id), fields);
-      else data.metas.push({ id: uid(), ...fields });
+      const novoGuardado = Math.max(0, r2(guardado));
+      const fields = { nome, alvo, prazo: val('gPrazo') || null };
+      if (g) {
+        const meta = data.metas.find(x => x.id === g.id);
+        const dif = r2(novoGuardado - meta.guardado);
+        Object.assign(meta, fields);
+        if (Math.abs(dif) >= 0.01) {
+          meta.movs.push({ id: uid(), tipo: dif > 0 ? 'guardar' : 'retirar', valor: Math.abs(dif), data: todayISO(), descricao: 'Ajuste no valor guardado', origem: 'ajuste', mes: null });
+          meta.guardado = novoGuardado;
+        }
+      } else {
+        data.metas.push({ id: uid(), ...fields, guardado: novoGuardado, movs: novoGuardado > 0 ? [{ id: uid(), tipo: 'guardar', valor: novoGuardado, data: todayISO(), descricao: 'Valor inicial', origem: 'inicial', mes: null }] : [] });
+      }
       commit(); toast(g ? 'Meta atualizada' : 'Meta criada');
     },
   });
 }
-function openMove(g, dir) {
+const PH_MOV = { guardar: 'Sobra do mês, 13º, presente…', retirar: 'Emergência, compra, conserto…' };
+function openMove(g, dir, mov) {
+  const tipo = mov ? mov.tipo : dir < 0 ? 'retirar' : 'guardar';
+  const rotulo = t => (mov ? 'Salvar alterações' : t === 'guardar' ? 'Guardar' : 'Retirar');
   openSheet({
-    title: dir > 0 ? `Guardar em ${g.nome}` : `Retirar de ${g.nome}`,
-    submitLabel: dir > 0 ? 'Guardar' : 'Retirar',
-    focus: 'mValor',
-    body: `<label for="mValor">Valor (R$)<input id="mValor" inputmode="decimal" placeholder="0,00"></label>
-      <p class="note">Guardado até agora: ${esc(money(g.guardado))} de ${esc(money(g.alvo))}.</p>`,
-    onSubmit() {
-      const v = parseMoney(val('mValor'));
+    title: mov ? 'Editar movimentação' : g.nome,
+    submitLabel: rotulo(tipo),
+    focus: mov ? null : 'mValor',
+    body: `<div class="seg" role="radiogroup" aria-label="Tipo">
+        <label><input type="radio" name="mTipo" value="guardar" ${tipo === 'guardar' ? 'checked' : ''}>Guardar</label>
+        <label><input type="radio" name="mTipo" value="retirar" ${tipo === 'retirar' ? 'checked' : ''}>Retirar</label></div>
+      <div class="grid2"><label for="mValor">Valor (R$)<input id="mValor" inputmode="decimal" value="${esc(mov ? fmtInput(mov.valor) : '')}" placeholder="0,00"></label>
+      <label for="mData">Data<input id="mData" type="date" value="${esc(mov ? mov.data : todayISO())}"></label></div>
+      <label for="mDesc">Descrição (opcional)<input id="mDesc" value="${esc(mov ? mov.descricao : '')}" placeholder="${esc(PH_MOV[tipo])}" autocomplete="off" maxlength="80"></label>
+      <p class="note">${mov ? `Meta ${esc(g.nome)}: ` : 'Guardado até agora: '}<b class="num">${esc(money(g.guardado))}</b> de ${esc(money(g.alvo))}.</p>
+      ${mov ? `<input type="hidden" id="mEdit" value="1"><div class="danger-zone"><button type="button" class="btn danger" data-act="delMov" data-id="${esc(g.id)}" data-mov="${esc(mov.id)}">Excluir movimentação</button></div>` : ''}`,
+    onSubmit(form) {
+      const t = form.querySelector('input[name="mTipo"]:checked').value === 'retirar' ? 'retirar' : 'guardar';
+      const v = r2(parseMoney(val('mValor')));
+      const dataISO = val('mData');
       if (!(v > 0)) { toast('Informe um valor maior que zero.'); return false; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataISO)) { toast('Escolha a data.'); return false; }
       const meta = data.metas.find(x => x.id === g.id);
-      meta.guardado = Math.max(0, Math.round((meta.guardado + dir * v) * 100) / 100);
-      commit(); toast(dir > 0 ? `${money(v)} guardado` : `${money(v)} retirado`);
+      if (!meta) return;
+      const atual = mov ? meta.movs.find(x => x.id === mov.id) : null;
+      const novo = { tipo: t, valor: v, data: dataISO, descricao: val('mDesc').trim().slice(0, 80) };
+      const saldo = r2(meta.guardado - (atual ? sinalMov(atual) : 0) + sinalMov(novo));
+      if (saldo < -0.004) { toast(`Não dá para retirar mais do que está guardado (${money(r2(meta.guardado - (atual ? sinalMov(atual) : 0)))}).`); return false; }
+      meta.guardado = Math.max(0, saldo);
+      if (atual) {
+        Object.assign(atual, novo);
+        if (atual.origem === 'fechamento' && atual.mes && data.fechamentos[atual.mes]) data.fechamentos[atual.mes].guardado = t === 'guardar' ? v : 0;
+      } else meta.movs.push({ id: uid(), ...novo, origem: null, mes: null });
+      commit();
+      toast(atual ? 'Movimentação atualizada' : t === 'guardar' ? `${money(v)} guardado em ${meta.nome}` : `${money(v)} retirado de ${meta.nome}`);
     },
   });
 }
@@ -1327,12 +1421,15 @@ function planilha() {
   const avulsas = data.contas.slice().sort((a, b) => a.vencimento.localeCompare(b.vencimento))
     .map(c => [c.nome, c.categoria, excelDate(c.vencimento), c.valor, c.pago ? 'Paga' : c.vencimento < hoje ? 'Atrasada' : 'A pagar']);
   const metas = data.metas.map(g => [g.nome, g.alvo, g.guardado, Math.max(0, g.alvo - g.guardado), g.alvo ? Math.min(g.guardado / g.alvo, 1) : 0, g.prazo ? monthName(g.prazo, 'header') : 'sem prazo']);
+  const movsMetas = data.metas.flatMap(g => g.movs.map(x => ({ g, x }))).sort((a, b) => a.x.data.localeCompare(b.x.data))
+    .map(({ g, x }) => [excelDate(x.data), g.nome, x.tipo === 'guardar' ? 'Guardado' : 'Retirado', x.descricao, sinalMov(x)]);
   return [
     { name: 'Resumo mensal', cols: [{ h: 'Mês', w: 12 }, { h: 'Entradas', t: 'money' }, { h: 'Contas', t: 'money' }, { h: 'Gastos variáveis', t: 'money', w: 16 }, { h: 'Sobra', t: 'money' }, { h: 'Economia', t: 'pct', w: 11 }], rows: resumo },
     { name: 'Lançamentos', cols: [{ h: 'Data', t: 'date', w: 12 }, { h: 'Tipo', w: 10 }, { h: 'Descrição', w: 30 }, { h: 'Categoria', w: 16 }, { h: 'Valor', t: 'money' }, { h: 'Origem', w: 16 }], rows: lanc },
     { name: 'Contas avulsas', cols: [{ h: 'Conta', w: 28 }, { h: 'Categoria', w: 16 }, { h: 'Vencimento', t: 'date', w: 12 }, { h: 'Valor', t: 'money' }, { h: 'Situação', w: 11 }], rows: avulsas },
     { name: 'Contas fixas', cols: [{ h: 'Nome', w: 26 }, { h: 'Categoria', w: 16 }, { h: 'Vence dia', t: 'int', w: 10 }, { h: 'Valor', t: 'money' }, { h: 'Desde', w: 12 }, { h: 'Até', w: 12 }], rows: fixos },
     { name: 'Metas', cols: [{ h: 'Meta', w: 26 }, { h: 'Alvo', t: 'money' }, { h: 'Guardado', t: 'money' }, { h: 'Falta', t: 'money' }, { h: 'Progresso', t: 'pct', w: 11 }, { h: 'Prazo', w: 12 }], rows: metas },
+    { name: 'Movimentações das metas', cols: [{ h: 'Data', t: 'date', w: 12 }, { h: 'Meta', w: 24 }, { h: 'Tipo', w: 10 }, { h: 'Descrição', w: 30 }, { h: 'Valor', t: 'money' }], rows: movsMetas },
   ];
 }
 async function exportExcel() {
@@ -1524,6 +1621,9 @@ document.addEventListener('click', e => {
     case 'delGoal': if (confirmTap(b, 'Toque de novo para excluir')) { data.metas = data.metas.filter(g => g.id !== id); closeSheet(); commit(); toast('Meta excluída'); } break;
     case 'deposit': openMove(data.metas.find(g => g.id === id), 1); break;
     case 'withdraw': openMove(data.metas.find(g => g.id === id), -1); break;
+    case 'editMov': { const g = data.metas.find(x => x.id === id); const mv = g && g.movs.find(x => x.id === b.dataset.mov); if (mv) openMove(g, 0, mv); break; }
+    case 'delMov': if (confirmTap(b, 'Toque de novo para excluir')) removerMov(id, b.dataset.mov); break;
+    case 'verMovs': { const g = data.metas.find(x => x.id === id); if (g) openMovs(g); break; }
     case 'openLimits': openLimits(); break;
     case 'openCats': openCats(); break;
     case 'newCat': openCat(null); break;
